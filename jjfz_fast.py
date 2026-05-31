@@ -43,8 +43,28 @@ class Main:
         return False
 
     def handle_all_popups(self):
-        self.click_if_exists('a.public_submit')
+        """处理播放中的弹窗(不点'我知道了',会触发reload)"""
         self.click_if_exists('a.public_cancel')
+
+    def dismiss_overlay(self):
+        """只从DOM移除遮罩,不点击按钮"""
+        try:
+            self.wd.execute_script("""
+                var m = document.querySelector('.public_mask');
+                if(m) m.remove();
+                ['.public_cont','.public_cont1'].forEach(function(s){
+                    var e = document.querySelector(s);
+                    if(e) e.remove();
+                });
+            """)
+        except Exception:
+            pass
+
+    def dismiss_after_ended(self):
+        """播放完成清理: 只移除DOM绝不点击按钮"""
+        time.sleep(1)
+        self.dismiss_overlay()
+        self.wd.implicitly_wait(5)
 
     # ====== 播放页核心 ======
     def _click_play_button(self):
@@ -63,7 +83,16 @@ class Main:
         return False
 
     def _inject_ended_detector(self):
+        """注入JS: 监听ended + 拦截reload防止重播"""
         self.wd.execute_script("""
+            try {
+                Object.defineProperty(window.location, 'reload', {
+                    value: function() { console.log('[脚本] 拦截reload'); },
+                    writable: false
+                });
+            } catch(e) {
+                window.location.reload = function() {};
+            }
             window.__videoDone = false;
             var v = document.getElementById('video');
             if (v) {
@@ -79,25 +108,13 @@ class Main:
     def _wait_for_video_fast(self, title=""):
         """快速观看: 渐进式快进 + JS ended检测"""
         print(f"  快速观看: {title}")
-        self._inject_ended_detector()
 
         if self.wd.execute_script("return window.__videoDone;"):
             print("  已完成,跳过")
+            self.dismiss_after_ended()
             return
 
-        # 获取总时长
-        try:
-            dur = self.wd.execute_script(
-                "var v=document.getElementById('video');return v?v.duration:0;")
-            dur = int(dur) if dur else 0
-        except Exception:
-            dur = 0
-        if not dur:
-            try:
-                spans = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists li span')
-                dur = self._parse_time(spans[0].text.strip()) if spans else 1800
-            except Exception:
-                dur = 1800
+        dur = self._get_duration()
         print(f"  总时长: {self._fmt(dur)}")
 
         self.wd.implicitly_wait(0)
@@ -105,9 +122,9 @@ class Main:
         # 阶段1: 正常播放建立心跳
         print("  阶段1: 建立心跳...")
         for _ in range(self.PLAY_BEFORE_JUMP):
-            self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
+                self.dismiss_after_ended()
                 return
             time.sleep(1)
 
@@ -116,14 +133,12 @@ class Main:
         while True:
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
-                self.handle_all_popups()
-                self.wd.implicitly_wait(5)
+                self.dismiss_after_ended()
                 return
 
             try:
                 rem = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
-                rem_str = rem.get_attribute("innerText").replace('-', '')
-                rem_sec = self._parse_time(rem_str)
+                rem_sec = self._parse_time(rem.get_attribute("innerText").replace('-', ''))
             except Exception:
                 rem_sec = 0
 
@@ -145,10 +160,9 @@ class Main:
                 return
 
             for _ in range(self.PLAY_AFTER_JUMP):
-                self.handle_all_popups()
                 if self.wd.execute_script("return window.__videoDone;"):
                     print("\n  [ended] 完成!")
-                    self.wd.implicitly_wait(5)
+                    self.dismiss_after_ended()
                     return
                 time.sleep(1)
 
@@ -157,12 +171,9 @@ class Main:
         lt = ""
         sc = 0
         while True:
-            self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
-                time.sleep(1)
-                self.handle_all_popups()
-                self.wd.implicitly_wait(5)
+                self.dismiss_after_ended()
                 return
             try:
                 el = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
@@ -174,9 +185,7 @@ class Main:
                     sc += 1
                 if t == "00:00":
                     print("\n  [时间] 完成!")
-                    time.sleep(1)
-                    self.handle_all_popups()
-                    self.wd.implicitly_wait(5)
+                    self.dismiss_after_ended()
                     return
             except Exception:
                 pass
@@ -186,11 +195,25 @@ class Main:
                     if b.is_displayed(): b.click()
                 except Exception:
                     pass
-                self.handle_all_popups(); sc = 0
+                sc = 0
             time.sleep(2)
 
+    def _get_duration(self):
+        """获取视频总时长(秒)"""
+        try:
+            d = self.wd.execute_script(
+                "var v=document.getElementById('video');return v?v.duration:0;")
+            if d: return int(d)
+        except Exception:
+            pass
+        try:
+            spans = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists li span')
+            if spans: return self._parse_time(spans[0].text.strip())
+        except Exception:
+            pass
+        return 1800
+
     def _get_next_sidebar_video(self):
-        """侧边栏: 找下一个未完成的视频"""
         items = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists ul li')
         for i, item in enumerate(items):
             try:
@@ -227,25 +250,9 @@ class Main:
 
             link.click()
             time.sleep(2)
-            self.handle_all_popups()
-            time.sleep(0.5)
+            self._inject_ended_detector()
             self._click_play_button()
-            self.handle_all_popups()
-
             self._wait_for_video_fast(title)
-
-            # 清除遮罩(不点"我知道了"触发reload)
-            try:
-                self.wd.execute_script("""
-                    var m=document.querySelector('.public_mask');
-                    if(m)m.remove();
-                    var c=document.querySelector('.public_cont');
-                    if(c)c.remove();
-                    var c1=document.querySelector('.public_cont1');
-                    if(c1)c1.remove();
-                """)
-            except Exception:
-                pass
             time.sleep(1)
 
     # ====== 课程列表 ======
@@ -255,11 +262,11 @@ class Main:
         if sub_links:
             sub_links[0].click()
             time.sleep(2)
-            self.handle_all_popups()
+            self.dismiss_overlay()
             self._process_play_page()
             self.wd.back()
             time.sleep(2)
-            self.handle_all_popups()
+            self.dismiss_overlay()
         else:
             try:
                 link = item.find_element(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
@@ -271,11 +278,11 @@ class Main:
             else:
                 link.click()
             time.sleep(2)
-            self.handle_all_popups()
+            self.dismiss_overlay()
             self._process_play_page()
             self.wd.back()
             time.sleep(2)
-            self.handle_all_popups()
+            self.dismiss_overlay()
 
     def process_items_on_page(self):
         for btn in self.wd.find_elements(By.CSS_SELECTOR, '.sub_key_click'):
@@ -332,7 +339,7 @@ class Main:
     def run(self):
         self.wd.get(self.base_url)
         time.sleep(2)
-        self.handle_all_popups()
+        self.dismiss_overlay()
 
         btns = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
         total = len(btns)
@@ -356,7 +363,7 @@ class Main:
 
             btns[li].click()
             time.sleep(2)
-            self.handle_all_popups()
+            self.dismiss_overlay()
             time.sleep(1)
 
             try:
@@ -365,7 +372,7 @@ class Main:
             except Exception:
                 print("未找到必修Tab")
 
-            self.handle_all_popups()
+            self.dismiss_overlay()
             self.process_all_pages()
             print(f"\n>>> 课程{li+1}/{total} 完成!")
         print("\n===== 全部课程学习完成! =====")

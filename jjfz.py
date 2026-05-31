@@ -44,8 +44,28 @@ class Main:
         return False
 
     def handle_all_popups(self):
-        self.click_if_exists('a.public_submit')
+        """处理播放中的弹窗(不处理'我知道了',因为点击它会触发reload)"""
         self.click_if_exists('a.public_cancel')
+
+    def dismiss_overlay(self):
+        """只从DOM移除遮罩,不点击按钮(不触发reload回调)"""
+        try:
+            self.wd.execute_script("""
+                var m = document.querySelector('.public_mask');
+                if(m) m.remove();
+                ['.public_cont','.public_cont1'].forEach(function(s){
+                    var e = document.querySelector(s);
+                    if(e) e.remove();
+                });
+            """)
+        except Exception:
+            pass
+
+    def dismiss_after_ended(self):
+        """视频播完后的清理: 只移除DOM,绝不点击按钮"""
+        time.sleep(1)
+        self.dismiss_overlay()
+        self.wd.implicitly_wait(5)
 
     # ====== 视频播放页核心 ======
     def _click_play_button(self):
@@ -65,8 +85,16 @@ class Main:
         return False
 
     def _inject_ended_detector(self):
-        """注入JS监听video.ended事件"""
+        """注入JS: 监听ended + 拦截window.location.reload阻止重播"""
         self.wd.execute_script("""
+            try {
+                Object.defineProperty(window.location, 'reload', {
+                    value: function() { console.log('[脚本] 已拦截reload'); },
+                    writable: false
+                });
+            } catch(e) {
+                window.location.reload = function() {};
+            }
             window.__videoDone = false;
             var v = document.getElementById('video');
             if (v) {
@@ -87,6 +115,7 @@ class Main:
         # 检查是否一开始就已完成
         if self.wd.execute_script("return window.__videoDone;"):
             print("  已完成,跳过")
+            self.dismiss_after_ended()
             return
 
         self.wd.implicitly_wait(0)
@@ -95,14 +124,10 @@ class Main:
 
         while True:
             try:
-                self.handle_all_popups()
-
                 # JS ended检测(主要判断)
                 if self.wd.execute_script("return window.__videoDone;"):
                     print("\n  [ended事件] 播放完成")
-                    time.sleep(1)
-                    self.handle_all_popups()
-                    self.wd.implicitly_wait(5)
+                    self.dismiss_after_ended()
                     return
 
                 # 备用: 时间显示检测
@@ -117,23 +142,21 @@ class Main:
                         stall_count += 1
                     if t == "00:00":
                         print("\n  [时间检测] 播放完成")
-                        time.sleep(1)
-                        self.handle_all_popups()
-                        self.wd.implicitly_wait(5)
+                        self.dismiss_after_ended()
                         return
                 except Exception:
                     pass
 
-                # 暂停恢复
+                # 暂停恢复(只点播放,不关弹窗)
                 if stall_count > 10:
                     try:
                         btn = self.wd.find_element(By.CSS_SELECTOR, 'button[aria-label="Play"]')
                         if btn.is_displayed():
                             btn.click()
                             stall_count = 0
+                            print("\n  恢复播放")
                     except Exception:
                         pass
-                    self.handle_all_popups()
                     stall_count = 0
 
                 time.sleep(2)
@@ -178,28 +201,16 @@ class Main:
             link.click()
             time.sleep(2)
 
-            # 弹窗处理 + 点中央播放键
-            self.handle_all_popups()
-            time.sleep(0.5)
+            # 注入ended检测+拦截reload
+            self._inject_ended_detector()
+
+            # 点中央播放键
             self._click_play_button()
-            self.handle_all_popups()
 
             # 等待视频播完
             self._wait_for_video(title)
 
-            # 播完后不要点"我知道了"(会reload),直接找下一个
-            # 但需要先关闭可能弹出的"我知道了"遮罩
-            try:
-                self.wd.execute_script("""
-                    var m = document.querySelector('.public_mask');
-                    if(m) m.remove();
-                    var c = document.querySelector('.public_cont');
-                    if(c) c.remove();
-                    var c1 = document.querySelector('.public_cont1');
-                    if(c1) c1.remove();
-                """)
-            except Exception:
-                pass
+            # 清理: 不移除reload拦截,直到全部完成
             time.sleep(1)
 
     # ====== 课程列表页 ======
