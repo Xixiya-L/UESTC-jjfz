@@ -28,17 +28,20 @@ class Main:
 
     def address_pause(self):
         """处理视频暂停问题"""
-        pause_ele = self.wd.find_element(By.CSS_SELECTOR, '#wrapper > div > div.plyr__controls > button:nth-child(1)')
-        if pause_ele.get_attribute("aria-label") == "Play":
-            pause_btn = self.wd.find_element(By.CSS_SELECTOR,
-                                             '#wrapper > div > div.plyr__controls > button:nth-child(1)')
-            pause_btn.send_keys(Keys.ENTER)
-            try:
-                # 尝试点击'继续'(处理弹窗)
-                self.wd.find_element(By.CSS_SELECTOR, '.public_btn a').click()
-            except Exception as e:
-                print(e)
-            print("检测到视频暂停,继续播放")
+        try:
+            pause_ele = self.wd.find_element(By.CSS_SELECTOR, '#wrapper > div > div.plyr__controls > button:nth-child(1)')
+            if pause_ele.get_attribute("aria-label") == "Play":
+                pause_btn = self.wd.find_element(By.CSS_SELECTOR,
+                                                 '#wrapper > div > div.plyr__controls > button:nth-child(1)')
+                pause_btn.send_keys(Keys.ENTER)
+                try:
+                    # 尝试点击'继续'(处理弹窗)
+                    self.wd.find_element(By.CSS_SELECTOR, '.public_btn a').click()
+                except Exception as e:
+                    print(e)
+                print("检测到视频暂停,继续播放")
+        except Exception:
+            pass
 
     def printInfo(self, one_index):
         """输出视频信息"""
@@ -60,12 +63,31 @@ class Main:
                 with open(f"视频{one_index}.txt", "w") as f:
                     f.write(str(e))
 
+    def handle_first_time_popup(self):
+        """处理首次弹窗"""
+        try:
+            i_know = self.wd.find_element(By.CSS_SELECTOR, '.public_submit')
+            if i_know.is_displayed():
+                print("关闭首次提示弹窗...")
+                i_know.click()
+                time.sleep(1)
+                return True
+        except Exception:
+            pass
+        return False
+
     def manage(self, j):
         """处理每一个必修视频"""
         # 必修页面的课程列表
         necessary = self.wd.find_elements(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
-        # 点击必修课程
-        necessary[j].send_keys(Keys.ENTER)
+        if not necessary:
+            necessary = self.wd.find_elements(By.CSS_SELECTOR, '.l_list_right a')
+        if j >= len(necessary):
+            print(f"警告: 课程索引{j}超出范围{len(necessary)}")
+            return
+        # 点击必修课程（使用click）
+        necessary[j].click()
+        time.sleep(1)
         # 接下来只考虑三级界面
         # 获得侧边栏的课程列表
         sidebars = self.wd.find_elements(By.CSS_SELECTOR, 'a[style]')
@@ -80,12 +102,13 @@ class Main:
                 print(f"视频{sidebar_i + 1}播放完成,即将播放下一个视频")
                 continue
             else:
-                # 若未播放完
-                sidebars[sidebar_i].send_keys(Keys.ENTER)
-                # 处理继续观看
+                # 若未播放完（使用click）
+                sidebars[sidebar_i].click()
+                time.sleep(1)
+                # 处理继续观看弹窗
                 try:
                     continue_ele = self.wd.find_element(By.CSS_SELECTOR, 'a.public_cancel')  # 点击继续观看
-                    continue_ele.send_keys(Keys.ENTER)
+                    continue_ele.click()
                 except Exception as e:
                     print(e)
                 self.printInfo(sidebar_i)  # 输出视频信息
@@ -95,19 +118,51 @@ class Main:
         study_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.expand_btn a')
         # 一共几门课
         length_study_list = len(study_list)
+        print(f"共找到{length_study_list}门课程")
         for index_study_list in range(length_study_list):
             # 按钮'开始学习'的列表
             study_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.expand_btn a')
-            # 点击按钮'开始学习' 然后进入二级界面
-            study_list[index_study_list].send_keys(Keys.ENTER)
+            if index_study_list >= len(study_list):
+                continue
+            print(f"\n===== 开始处理第{index_study_list + 1}/{length_study_list}门课 =====")
+            # 点击按钮'开始学习' 然后进入二级界面（使用click）
+            study_list[index_study_list].click()
+            time.sleep(2)
+            # 处理可能的首��弹窗
+            self.handle_first_time_popup()
+            time.sleep(1)
             # 接下来只考虑二级界面
             # 获得按钮'必修'
-            necessary_btn = self.wd.find_element(By.CSS_SELECTOR,
-                                                 'body > div > div.w1150 > div.wrap_right > div.lesson1_cont.q_lesson1_con > div.lesson1_title > div > a:nth-child(2)')
-            # 点击‘按钮’必修
-            necessary_btn.send_keys(Keys.ENTER)
+            try:
+                necessary_btn = self.wd.find_element(By.CSS_SELECTOR,
+                                                     'body > div > div.w1150 > div.wrap_right > div.lesson1_cont.q_lesson1_con > div.lesson1_title > div > a:nth-child(2)')
+            except Exception:
+                try:
+                    necessary_btn = self.wd.find_element(By.CSS_SELECTOR, 'div.lesson1_title a:nth-child(2)')
+                except Exception:
+                    try:
+                        necessary_btn = self.wd.find_element(By.LINK_TEXT, "必修")
+                    except Exception:
+                        print("未找到必修按钮,可能已直接进入视频页面")
+                        # 尝试在当前页面直接找课程
+                        necessary_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
+                        if not necessary_list:
+                            necessary_list = self.wd.find_elements(By.CSS_SELECTOR, '.l_list_right a')
+                        if necessary_list:
+                            for idx in range(len(necessary_list)):
+                                self.manage(idx)
+                                self.wd.back()
+                                time.sleep(2)
+                        self.wd.get(self.base_url)
+                        time.sleep(2)
+                        continue
+            # 点击按钮必修
+            necessary_btn.click()
+            time.sleep(1)
             # 必修页面的课程列表
             necessary_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
+            if not necessary_list:
+                necessary_list = self.wd.find_elements(By.CSS_SELECTOR, '.l_list_right a')
             # 二级页面(必修)的地址
             necessary_page = self.wd.current_url
             # 必修课的个数
@@ -118,9 +173,11 @@ class Main:
                 self.manage(index_necessary_list)
                 # 处理完视频回退
                 self.wd.get(necessary_page)
+                time.sleep(1)
                 print(
                     f"专题{index_study_list + 1}/{length_study_list}:完成必修课程{index_necessary_list + 1}/{length_necessary_list},三秒后进入下一个必修课程...")
             self.wd.get(self.base_url)
+            time.sleep(2)
         print("完成所有必修课程学习!")
 
 

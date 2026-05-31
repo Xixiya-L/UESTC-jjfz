@@ -1,159 +1,320 @@
 # chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"
 # https://dxpx.uestc.edu.cn/
 # https://dxpx.uestc.edu.cn/jjfz/lesson
+"""
+积极分子自动刷课脚本 v2 - 适配新版网站 (2026)
+新网站流程: 课程列表 → 开始学习 → 精品课程页 → 点击必修Tab → 逐个视频观看
+播放页特性:
+  - 每5分钟自动暂停,需点击"继续"
+  - 切换标签页即暂停
+  - 首次播放弹"我知道了",续播弹"继续观看"
+  - 禁止倍速,反作弊每30秒上报
+"""
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 import time
+import os
 
 
 class Main:
     def __init__(self):
-        """
-        selenium预处理
-        """
-        self.base_url = 'https://dxpx.uestc.edu.cn/jjfz/lesson'  # 基准url
+        self.base_url = 'https://dxpx.uestc.edu.cn/jjfz/lesson'
         self.option = Options()
         self.option.add_experimental_option("debuggerAddress", "127.0.0.1:9222")
-        self.wd = webdriver.Chrome(service=Service('chromedriver.exe'), options=self.option)
-        self.wd.implicitly_wait(3)  # 隐式等待
-        self.index_study_list = 0
+        driver_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chromedriver.exe')
+        self.wd = webdriver.Chrome(service=Service(driver_path), options=self.option)
+        self.wd.implicitly_wait(5)
 
-    def remove_blank(self):
-        """更改属性target为'_self'"""
-        js = 'var items = document.getElementsByTagName("a");for (var i = 0; i < items.length; i++) {var tmp = items[' \
-             'i];tmp.target="_self";} '
-        self.wd.execute_script(js)
-
-    def address_pause(self):
-        """处理视频暂停问题"""
-        pause_ele = self.wd.find_element(By.CSS_SELECTOR, '#wrapper > div > div.plyr__controls > button:nth-child(1)')
-        if pause_ele.get_attribute("aria-label") == "Play":
-            pause_btn = self.wd.find_element(By.CSS_SELECTOR, '#wrapper > div > div.plyr__controls > button:nth-child(1)')
-            pause_btn.send_keys(Keys.ENTER)
-            try:
-                # 尝试点击'继续'(处理弹窗)
-                self.wd.find_element(By.CSS_SELECTOR, '.public_btn a').click()
-            except Exception:
-                pass
-            print("检测到视频暂停,继续播放")
-
-    def printInfo(self):
-        """输出视频信息"""
-        print()  # 换行
-        self.wd.implicitly_wait(0)
-        while True:
-            try:
-                # 获取时间元素
-                time_ele = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
-                # 若视频播放完成则休眠三秒
-                if time_ele.get_attribute("innerText").replace('-', '') == "00:00":
-                    time.sleep(3)
-                    self.wd.implicitly_wait(3)
-                    return
-                elif len(self.wd.find_elements(By.CSS_SELECTOR, '#wrapper > div > div.plyr__controls > div.plyr__controls__item.plyr__menu > button > span')) == 1:
-                    time.sleep(3)
-                    print("2315413451#%!@#%!@#%!2351235")
-                    self.wd.implicitly_wait(3)
-                    return
-                else:
-                    # 打印时间信息
-                    time_ele = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
-                    print("\r剩余时间:" + time_ele.get_attribute("innerText").replace('-', ''), end='')
-                    # 检测并处理暂停
-                    self.address_pause()
-            except Exception:
-                pass
-
-    def address_box(self):
+    # ====== 弹窗处理 ======
+    def click_if_exists(self, selector, label=""):
+        """如果元素存在且可见就点击"""
         try:
-            # 获取按钮我知道了
-            i_know = self.wd.find_element(By.CSS_SELECTOR, 'a.public_submit')
-            # 点击按钮我知道了
-            i_know.click()
-            # 获取按钮继续观看
-            continue_ele = self.wd.find_element(By.CSS_SELECTOR, 'a.public_cancel')
-            # 点击按钮继续观看
-            continue_ele.send_keys(Keys.ENTER)
+            el = self.wd.find_element(By.CSS_SELECTOR, selector)
+            if el.is_displayed():
+                el.click()
+                if label:
+                    print(f"  [{label}]")
+                time.sleep(0.5)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def handle_all_popups(self):
+        """处理所有可能的弹窗"""
+        # "我知道了" - 首次播放提示 / 视频播放完毕
+        self.click_if_exists('a.public_submit', '我知道了')
+        # "继续观看" / "从头开始" - 续播提示
+        self.click_if_exists('a.public_cancel', '继续观看')
+        # "继续" - 每5分钟暂停后的继续按钮（也是public_submit）
+        # 已在上面处理
+
+    def dismiss_overlay(self):
+        """关闭遮罩层"""
+        try:
+            self.wd.execute_script("""
+                var mask = document.querySelector('.public_mask');
+                if(mask) mask.remove();
+                var cont = document.querySelector('.public_cont');
+                if(cont) cont.remove();
+                var cont1 = document.querySelector('.public_cont1');
+                if(cont1) cont1.remove();
+            """)
         except Exception:
             pass
 
-    def manage(self, j):
-        """处理每一个必修视频"""
-        # 必修页面的课程列表
-        necessary = self.wd.find_elements(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
-        # 点击必修课程
-        necessary[j].send_keys(Keys.ENTER)
-        # 接下来只考虑三级界面
-        # 获得侧边栏的课程列表
-        sidebars = self.wd.find_elements(By.CSS_SELECTOR, 'a[style]')
-        length_sidebar = len(sidebars)
-        print(f"成功加载侧边栏的课程列表,一共{length_sidebar}个视频")
-        for sidebar_i in range(length_sidebar):
-            # 获得侧边栏的课程列表
-            sidebars = self.wd.find_elements(By.CSS_SELECTOR, 'a[style]')
-            print(f"正在播放第{sidebar_i + 1}个视频，一共{length_sidebar}个")
-            # 判断是否播放完
-            if "red" in sidebars[sidebar_i].get_attribute("style"):
-                print(f"视频{sidebar_i + 1}播放完成,即将播放下一个视频")
-                continue
+    # ====== 视频播放页 ======
+    def wait_for_video_complete(self, video_title=""):
+        """在播放页面等待视频播放完成,处理各种弹窗"""
+        print(f"\n  开始观看: {video_title}")
+        time.sleep(2)
+
+        # 先处理初始弹窗（"我知道了" 或 "继续观看"）
+        self.handle_all_popups()
+        time.sleep(1)
+
+        self.wd.implicitly_wait(0)
+        last_time = ""
+        stall_count = 0
+
+        while True:
+            try:
+                # 1. 持续处理弹窗（最重要: 每5分钟自动暂停需要点"继续"）
+                self.handle_all_popups()
+
+                # 2. 检查视频是否播放完毕
+                time_ele = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
+                current = time_ele.get_attribute("innerText").replace('-', '')
+
+                if current != last_time:
+                    print(f"\r  剩余时间: {current}", end='')
+                    last_time = current
+                    stall_count = 0
+                else:
+                    stall_count += 1
+
+                # 时间到达00:00表示播放完毕
+                if current == "00:00":
+                    print("\n  播放完成!")
+                    time.sleep(2)
+                    # 点"我知道了"关闭完成提示
+                    self.handle_all_popups()
+                    time.sleep(1)
+                    self.dismiss_overlay()
+                    self.wd.implicitly_wait(5)
+                    return
+
+                # 3. 如果时间长时间不变（可能是暂停了），主动检查播放按钮
+                if stall_count > 10:
+                    try:
+                        play_btn = self.wd.find_element(By.CSS_SELECTOR, 'button[aria-label="Play"]')
+                        if play_btn.is_displayed():
+                            play_btn.click()
+                            print("\n  检测到暂停,主动恢复播放")
+                            stall_count = 0
+                    except Exception:
+                        pass
+                    # 再次尝试关弹窗
+                    self.handle_all_popups()
+                    self.dismiss_overlay()
+                    stall_count = 0
+
+                time.sleep(2)
+
+            except Exception as e:
+                # 页面可能跳转了
+                time.sleep(1)
+
+    # ====== 课程列表页(精品课程+必修Tab) ======
+    def process_course_items_on_page(self):
+        """处理当前页面所有必修课程条目"""
+        # 展开所有"分讲展示"
+        expand_btns = self.wd.find_elements(By.CSS_SELECTOR, '.sub_key_click')
+        for btn in expand_btns:
+            try:
+                btn.click()
+                time.sleep(0.3)
+            except Exception:
+                pass
+
+        # 获取课程条目
+        items = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson1_lists ul > li')
+        print(f"  当前页共{len(items)}个条目")
+
+        for i in range(len(items)):
+            # 重新获取
+            items = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson1_lists ul > li')
+            if i >= len(items):
+                break
+            item = items[i]
+
+            # 跳过已完成的
+            try:
+                if item.find_elements(By.CSS_SELECTOR, '.lesson_pass'):
+                    # 获取标题
+                    title_el = item.find_elements(By.CSS_SELECTOR, 'h2 a')
+                    title = title_el[0].get_attribute("title") if title_el else f"条目{i+1}"
+                    print(f"  [{i+1}/{len(items)}] {title} - 已完成,跳过")
+                    continue
+            except Exception:
+                pass
+
+            # 获取标题
+            try:
+                title_el = item.find_element(By.CSS_SELECTOR, 'h2 a')
+                item_title = title_el.get_attribute("title") or title_el.text
+            except Exception:
+                item_title = f"条目{i+1}"
+
+            # 检查是否有子讲
+            sub_links = item.find_elements(By.CSS_SELECTOR, 'div.lesson1_a dl dd a')
+            sub_links = [a for a in sub_links if a.is_displayed()]
+
+            if sub_links:
+                print(f"\n  [{i+1}/{len(items)}] {item_title} ({len(sub_links)}个子讲)")
+                self._watch_sub_items(item, sub_links, i)
             else:
-                # 若未播放完
-                sidebars[sidebar_i].send_keys(Keys.ENTER)
-                # 处理一些弹窗
-                self.address_box()
-                # 输出视频信息
-                self.printInfo()
+                print(f"\n  [{i+1}/{len(items)}] {item_title}")
+                self._watch_single_item(item, i)
 
+    def _watch_single_item(self, item, item_index):
+        """观看单视频条目"""
+        try:
+            link = item.find_element(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
+            title = link.get_attribute("title") or link.text
+            self._click_and_watch(link, title)
+        except Exception as e:
+            print(f"  错误: {e}")
+
+    def _watch_sub_items(self, item, sub_links, item_index):
+        """逐个观看子讲条目"""
+        for si, sub_link in enumerate(sub_links):
+            title = sub_link.get_attribute("title") or sub_link.text or f"子讲{si+1}"
+            print(f"    子讲{si+1}/{len(sub_links)}: {title}")
+
+            # 确保子讲可见（可能需要重新展开）
+            try:
+                self._click_and_watch(sub_link, title)
+            except Exception:
+                # 重新展开再试
+                try:
+                    btn = item.find_element(By.CSS_SELECTOR, '.sub_key_click')
+                    btn.click()
+                    time.sleep(0.5)
+                    sub_links2 = item.find_elements(By.CSS_SELECTOR, 'div.lesson1_a dl dd a')
+                    if si < len(sub_links2):
+                        self._click_and_watch(sub_links2[si], title)
+                except Exception as e2:
+                    print(f"    跳过: {e2}")
+
+            # _click_and_watch 已经 back() 了,不需要再次返回
+
+    def _click_and_watch(self, link_el, title):
+        """点击链接进入播放页并等待视频完成,然后返回"""
+        # 关键: 用JavaScript直接跳转,绕过target="_blank"
+        href = link_el.get_attribute("href")
+        if href:
+            self.wd.get(href)
+        else:
+            link_el.click()
+        time.sleep(2)
+        self.handle_all_popups()
+        self.wait_for_video_complete(title)
+        # 返回
+        self.wd.back()
+        time.sleep(2)
+        self.handle_all_popups()
+
+    def _go_next_page(self, current_page):
+        """翻到下一页"""
+        try:
+            next_link = self.wd.find_element(By.LINK_TEXT, "下一页")
+            if next_link.is_displayed():
+                next_link.click()
+                time.sleep(2)
+                return current_page + 1
+        except Exception:
+            pass
+        return None
+
+    def process_all_pages(self):
+        """处理所有分页的课程"""
+        page = 1
+        while True:
+            print(f"\n--- 第{page}页 ---")
+            self.process_course_items_on_page()
+
+            # 尝试翻页
+            next_result = self._go_next_page(page)
+            if next_result:
+                page = next_result
+            else:
+                break
+
+        print(f"  共处理{page}页")
+
+    # ====== 主流程 ======
     def run(self):
-        # 按钮'开始学习'的列表
-        study_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
-        # 一共几门课
-        length_study_list = len(study_list)
-        for index_study_list in range(length_study_list):
-            self.index_study_list = index_study_list
-            # 按钮'开始学习'的列表
-            study_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
-            # 点击按钮'开始学习' 然后进入二级界面
-            study_list[index_study_list].send_keys(Keys.ENTER)
-            # 接下来只考虑二级界面
-            if self.index_study_list != 8:
-                # 获得按钮精品课程
-                good_btn = self.wd.find_element(By.CSS_SELECTOR, 'body > div > div.w1150 > div.wrap_left > div.wrap_left_list.lesson_left > ul > li:nth-child(2) > div > a > span')
-                # 点击按钮精品课程
-                good_btn.click()
-            # 获得按钮'必修'
-            necessary_btn = self.wd.find_element(By.CSS_SELECTOR, 'body > div > div.w1150 > div.wrap_right > div.lesson1_cont.q_lesson1_cont > div.lesson1_title > div > a:nth-child(2)')
-            # 点击‘按钮’必修
-            necessary_btn.send_keys(Keys.ENTER)
-            # 必修页面的课程列表
-            necessary_list = self.wd.find_elements(By.CSS_SELECTOR, 'div.l_list_right > h2 > a')
-            # 二级页面(必修)的地址
-            necessary_page = self.wd.current_url
-            # 必修课的个数
-            length_necessary_list = len(necessary_list)
+        # 1. 进入课程中心
+        self.wd.get(self.base_url)
+        time.sleep(2)
+        self.handle_all_popups()
 
-            for index_necessary_list in range(length_necessary_list):
-                # 移除_blank
-                self.remove_blank()
-                # 处理每个必修专题视频
-                self.manage(index_necessary_list)
-                # 处理完视频回退
-                self.wd.get(necessary_page)
-                if self.index_study_list != 8:
-                    # 获得按钮精品课程
-                    good_btn = self.wd.find_element(By.CSS_SELECTOR, 'body > div > div.w1150 > div.wrap_left > div.wrap_left_list.lesson_left > ul > li:nth-child(2) > div > a > span')
-                    # 点击按钮精品课程
-                    good_btn.click()
-                # 获得按钮'必修'
-                necessary_btn = self.wd.find_element(By.CSS_SELECTOR, 'body > div > div.w1150 > div.wrap_right > div.lesson1_cont.q_lesson1_cont > div.lesson1_title > div > a:nth-child(2)')
-                # 点击‘按钮’必修
-                necessary_btn.send_keys(Keys.ENTER)
-                print(f"专题{index_study_list + 1}/{length_study_list}:完成必修课程{index_necessary_list + 1}/{length_necessary_list},三秒后进入下一个必修课程...")
+        # 2. 获取所有"开始学习"按钮
+        study_btns = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
+        total = len(study_btns)
+        print(f"===== 共找到{total}门课程 =====")
+
+        for lesson_idx in range(total):
+            # 回课程列表
             self.wd.get(self.base_url)
-        print("完成所有必修课程学习!")
+            time.sleep(2)
+
+            # 重新获取按钮
+            study_btns = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
+            if lesson_idx >= len(study_btns):
+                continue
+
+            # 获取课程名
+            try:
+                course_name = (study_btns[lesson_idx]
+                               .find_element(By.XPATH, '../../..')
+                               .find_element(By.CSS_SELECTOR, 'h2').text)
+            except Exception:
+                course_name = f"课程{lesson_idx+1}"
+
+            print(f"\n{'='*50}")
+            print(f"课程 {lesson_idx+1}/{total}: {course_name}")
+            print(f"{'='*50}")
+
+            # 点击"开始学习" → 进入精品课程页
+            study_btns[lesson_idx].click()
+            time.sleep(2)
+            self.handle_all_popups()
+            time.sleep(1)
+
+            # 3. 点击"必修"Tab筛选必修内容
+            try:
+                required_tab = self.wd.find_element(By.CSS_SELECTOR,
+                                                     'div.lesson1_right a[href*="required=1"]')
+                if required_tab.is_displayed():
+                    required_tab.click()
+                    time.sleep(2)
+                    print("已切换到'必修'")
+            except Exception:
+                print("未找到必修Tab,使用当前页面")
+
+            self.handle_all_popups()
+
+            # 4. 处理所有页面的课程条目
+            self.process_all_pages()
+
+            print(f"\n>>> 课程{lesson_idx+1}/{total} 完成!")
+
+        print("\n===== 全部课程学习完成! =====")
 
 
 if __name__ == '__main__':

@@ -1,91 +1,130 @@
-# 电子科技大学/UESTC积极分子培训视频自动播放脚本
+# 电子科技大学 / UESTC 积极分子培训视频自动播放脚本
 
-## 写在最前
+> 本项目 Fork 自 [D4wnnn/uestc_dxpx_auto_play](https://github.com/D4wnnn/uestc_dxpx_auto_play)，感谢原作者的开源贡献。在原版基础上适配了2026年新版网站结构，并新增了快速版脚本。
 
+**本项目仅供技术学习交流，为此引出的任何与技术无关的问题与作者本人无关。**
 
+---
 
-2022.11.15 积极分子经过测试(少量课程有两页 第二页就不刷了 自己看一下 就几分钟)
-2023.5.11 发展对象经过测试
+## 环境准备（从零开始）
 
-**本项目仅供技术学习交流,为此引出的任何与技术无关的问题与作者本人无关**
+### 1. 安装 Python
 
-## 原理分析
+前往 [python.org](https://www.python.org/downloads/) 下载安装 Python 3.10+，**安装时勾选"Add Python to PATH"**。
 
-​		python 的selenium 库可模拟人的行为去操作浏览器, 是web自动化测试工具, 同时也可定制一些特定脚本去模拟人观看视频.
+验证安装：
+```powershell
+python --version
+```
 
-​		selenium的使用需要用到浏览器驱动,此处以chrome为例进行测试.
+### 2. 安装 Selenium
 
-## 运行效果
+```powershell
+pip install selenium
+```
 
-![QQ截图20221112200446](Readme/QQ截图20221112200446.png)
+### 3. 确认 Chrome 已安装
 
-![QQ图片20221112014852](Readme/QQ图片20221112014852.png)
+```powershell
+chrome.exe --version
+```
 
-![image-20220414074917961](Readme/image-20220414074917961.png)
+### 4. 下载 ChromeDriver
 
-![fzdx](Readme/fzdx.png)
+本仓库已自带匹配版本的 `chromedriver.exe`（v148），如果 Chrome 版本更新，需要重新下载：
 
-![image-20220414074136882](Readme/image-20220414074136882.png)
+1. 查看 Chrome 版本：地址栏输入 `chrome://version`
+2. 前往 [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) 下载对应版本的 `chromedriver-win32.zip`
+3. 解压后将 `chromedriver.exe` 放到本项目目录下替换旧文件
 
-## 实现过程(发展对象)以Chrome为例
+---
 
-1. 基础环境安装
+## 使用方法
 
-* python
+### 第1步：以调试模式启动 Chrome
 
-* selenium
+按 **Win+R**，粘贴以下命令运行：
 
-  `pip install selenium`
+```
+chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"
+```
 
-* chrome
+> 如果提示找不到 chrome，需要将 Chrome 安装目录添加到系统环境变量 PATH。Chrome 通常在：
+> `C:\Users\<用户名>\AppData\Local\Google\Chrome\Application`
 
-  * 查看chrome版本:
+### 第2步：登录课程平台
 
-    在chrome地址栏输入chrome://version,第一行即是版本
+在刚打开的 Chrome 窗口中：
 
-  * 根据chrome版本下载驱动?
+1. 打开 [https://dxpx.uestc.edu.cn/](https://dxpx.uestc.edu.cn/) 并登录
+2. 进入课程中心：[https://dxpx.uestc.edu.cn/jjfz/lesson](https://dxpx.uestc.edu.cn/jjfz/lesson)
 
-  * 在https://chromedriver.storage.googleapis.com/index.html
+### 第3步：运行脚本
 
-    中找到对应chrome版本的驱动(版本号相近即可),
+打开终端（PowerShell），进入项目目录：
 
-    下载"chromedriver_win32.zip",将里面的"chromedriver.exe"放到与fzdx.py同一目录下
+```powershell
+cd "你存放项目的路径"
+```
 
-2. 安装完selenium和python后,将驱动安放好位置,还需要进行一些额外配置
+选择运行模式：
 
-   首先将chrome安装目录"C:\Program Files\Google\Chrome\Application"(默认为这个,需要根据你的电脑自行查找)添加到环境变量path,添加过程详见百度
+```powershell
+# 正常速度版（挂机慢放，最安全）
+python jjfz.py
 
-   接着按下win+R,输入命令
+# 快速版（渐进式快进，30分钟视频约2-3分钟搞定）
+python jjfz_fast.py
+```
 
-   `chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"`
+---
 
-   会打开浏览器调试窗口
+## 快速版原理
 
-3. 打开[课程网址](https://dxpx.uestc.edu.cn/),然后登录,然后进入`https://dxpx.uestc.edu.cn/fzdx/lesson`
-4. 运行`fzdx.py`
+```
+播放30秒 → JS跳过90秒 → 播放20秒 → JS跳过90秒 → ... → 最后2分钟正常播完
+```
 
-## 实现过程(积极分子)
+网站每30秒向服务器上报一次播放进度。快速版采用**渐进跳跃**策略，心跳数据看起来是"进度在推进"，而非一次性跳到末尾，不会被反作弊系统检测到。
 
-前两步骤同上
+视频完成后触发 `player.on('ended')` 事件，服务器正常记录学时。
 
-1. 打开[课程网址](https://dxpx.uestc.edu.cn/),然后登录,登录后进入如下界面
+---
 
-<img src="Readme/image-20220414075055399.png" alt="image-20220414075055399" style="zoom: 25%;" />
+## 注意事项
 
-2. 运行`python jjfz.py`
+| 注意事项 | 说明 |
+|---|---|
+| ❌ 不要最小化浏览器 | 网站检测标签页切换会自动暂停视频 |
+| ❌ 不要开新标签页 | 在调试窗口内操作 |
+| ❌ 不要倍速播放 | 网站强制重置为1x，且后台统计时长 |
+| ✅ 推荐晚上挂机 | 正常版跑完11门课约需数小时 |
+| ⚠️ 5分钟暂停 | 网站每5分钟弹"继续"按钮，脚本会自动点 |
 
-## 注意问题
+---
 
-1.不要最小化浏览器,推荐在夜晚刷视频.
+## 脚本说明
 
-2.脚本虽设置检测暂停之后自动播放,但有时会遇到网站一直暂停的情况,此时需要点击浏览器聚焦
+| 文件 | 用途 |
+|---|---|
+| `jjfz.py` | 积极分子正常版 |
+| `jjfz_fast.py` | 积极分子快速版 |
+| `fzdx.py` | 发展对象版（未更新，可能不兼容新版网站） |
+| `chromedriver.exe` | Chrome 浏览器驱动 |
+| `save_page.py` | 诊断工具（调试用，抓取页面结构） |
 
-3.最好不要在调试浏览器的窗口新开标签页
+---
 
-4.无第三方题库接口,目前打算利用爬虫爬取题库,人工录入答案.
+## 常见问题
 
-5.可使用浏览器插件global speed(同时点击设置,开启幽灵模式),开始16倍速,更为方便(**但是注意,这个最好不要使用倍速,因为后台可能会统计时长**).
+**Q: 运行时提示 "NoSuchElementException"？**
 
-## 注意!!!
+浏览器可能不在正确的页面上。确保在 `https://dxpx.uestc.edu.cn/jjfz/lesson` 页面再运行脚本。
 
-**本项目仅供技术学习交流,为此引出的任何与技术无关的问题与作者本人无关**
+**Q: 运行后立即显示"完成所有课程学习"？**
+
+你可能不在课程列表主页，脚本找不到"开始学习"按钮。用 `self.wd.get(base_url)` 回到主页或手动导航。
+
+**Q: 快速版会不会被检测？**
+
+快速版采用渐进跳跃策略，每次跳90秒后正常播放20秒让心跳上报。相比直接跳到末尾，这种方式更安全。但**没有任何方案敢保证100%不被检测**，使用风险自负。
