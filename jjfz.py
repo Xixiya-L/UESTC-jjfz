@@ -68,46 +68,81 @@ class Main:
 
     # ====== 视频播放页 ======
     def wait_for_video_complete(self, video_title=""):
-        """在播放页面等待视频播放完成,处理各种弹窗"""
+        """等待视频播放完成（基于JS ended事件,比时间检测更可靠）"""
         print(f"\n  开始观看: {video_title}")
         time.sleep(2)
-
-        # 先处理初始弹窗（"我知道了" 或 "继续观看"）
         self.handle_all_popups()
         time.sleep(1)
 
         self.wd.implicitly_wait(0)
+
+        # 注入JS: 监听video的ended事件
+        self.wd.execute_script("""
+            window.__videoDone = false;
+            var v = document.getElementById('video');
+            if (v) {
+                if (v.ended || v.currentTime >= v.duration - 0.5) {
+                    window.__videoDone = true;
+                }
+                v.addEventListener('ended', function() {
+                    window.__videoDone = true;
+                });
+            }
+        """)
+
+        # 检查是否一进来就已经完成了
+        if self.wd.execute_script("return window.__videoDone;"):
+            print("  视频已完成,跳过")
+            self.handle_all_popups()
+            time.sleep(1)
+            self.dismiss_overlay()
+            self.wd.implicitly_wait(5)
+            return
+
         last_time = ""
         stall_count = 0
 
         while True:
             try:
-                # 1. 持续处理弹窗（最重要: 每5分钟自动暂停需要点"继续"）
+                # 1. 持续处理弹窗
                 self.handle_all_popups()
 
-                # 2. 检查视频是否播放完毕
-                time_ele = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
-                current = time_ele.get_attribute("innerText").replace('-', '')
-
-                if current != last_time:
-                    print(f"\r  剩余时间: {current}", end='')
-                    last_time = current
-                    stall_count = 0
-                else:
-                    stall_count += 1
-
-                # 时间到达00:00表示播放完毕
-                if current == "00:00":
-                    print("\n  播放完成!")
-                    time.sleep(2)
-                    # 点"我知道了"关闭完成提示
+                # 2. JS检测: ended事件是否触发
+                if self.wd.execute_script("return window.__videoDone;"):
+                    print("\n  播放完成(ended事件)!")
+                    time.sleep(1)
+                    # 点击"我知道了"关闭完成弹窗
                     self.handle_all_popups()
                     time.sleep(1)
                     self.dismiss_overlay()
                     self.wd.implicitly_wait(5)
                     return
 
-                # 3. 如果时间长时间不变（可能是暂停了），主动检查播放按钮
+                # 3. 备用: 时间检测
+                try:
+                    time_el = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
+                    current = time_el.get_attribute("innerText").replace('-', '')
+
+                    if current != last_time:
+                        print(f"\r  剩余时间: {current}", end='')
+                        last_time = current
+                        stall_count = 0
+                    else:
+                        stall_count += 1
+
+                    # 00:00 作为备用判断
+                    if current == "00:00":
+                        print("\n  播放完成(时间检测)!")
+                        time.sleep(2)
+                        self.handle_all_popups()
+                        time.sleep(1)
+                        self.dismiss_overlay()
+                        self.wd.implicitly_wait(5)
+                        return
+                except Exception:
+                    pass
+
+                # 4. 暂停检测
                 if stall_count > 10:
                     try:
                         play_btn = self.wd.find_element(By.CSS_SELECTOR, 'button[aria-label="Play"]')
@@ -117,15 +152,13 @@ class Main:
                             stall_count = 0
                     except Exception:
                         pass
-                    # 再次尝试关弹窗
                     self.handle_all_popups()
                     self.dismiss_overlay()
                     stall_count = 0
 
                 time.sleep(2)
 
-            except Exception as e:
-                # 页面可能跳转了
+            except Exception:
                 time.sleep(1)
 
     # ====== 课程列表页(精品课程+必修Tab) ======
@@ -213,8 +246,10 @@ class Main:
             # _click_and_watch 已经 back() 了,不需要再次返回
 
     def _click_and_watch(self, link_el, title):
-        """点击链接进入播放页并等待视频完成,然后返回"""
-        # 关键: 用JavaScript直接跳转,绕过target="_blank"
+        """点击链接进入播放页并等待视频完成,然后返回课程列表页"""
+        # 保存课程列表页URL,用于完成后直接导航回来(比back()更可靠)
+        course_page_url = self.wd.current_url
+
         href = link_el.get_attribute("href")
         if href:
             self.wd.get(href)
@@ -223,8 +258,8 @@ class Main:
         time.sleep(2)
         self.handle_all_popups()
         self.wait_for_video_complete(title)
-        # 返回
-        self.wd.back()
+        # 返回课程列表页(使用get而非back,避免页面reload导致历史混乱)
+        self.wd.get(course_page_url)
         time.sleep(2)
         self.handle_all_popups()
 

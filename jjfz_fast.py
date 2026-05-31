@@ -77,30 +77,49 @@ class Main:
     PLAY_AFTER_JUMP = 20   # 每次跳后正常播放秒数
 
     def wait_for_video_complete(self, video_title=""):
-        """快速观看: 渐进式快进,模拟正常观看进度"""
+        """快速观看: 渐进式快进 + JS ended事件检测"""
         print(f"\n  快速观看: {video_title}")
         time.sleep(2)
-
         self.handle_all_popups()
         time.sleep(1)
+
+        self.wd.implicitly_wait(0)
+
+        # 注入ended事件监听
+        self._inject_ended_detector()
+
+        # 检查是否已完成
+        if self.wd.execute_script("return window.__videoDone;"):
+            print("  视频已完成,跳过")
+            self.handle_all_popups()
+            self.dismiss_overlay()
+            self.wd.implicitly_wait(5)
+            return
 
         total_seconds = self._get_video_duration()
         print(f"  视频总时长约: {self._format_time(total_seconds)}")
 
-        self.wd.implicitly_wait(0)
-
-        # 阶段1: 正常播放30秒让第一个心跳通过
+        # 阶段1: 正常播放30秒建立心跳
         print("  阶段1: 正常播放建立心跳...")
         self._play_for_seconds(self.PLAY_BEFORE_JUMP)
 
-        # 阶段2: 渐进跳跃直到接近末尾
+        # 阶段2: 渐进跳跃
         jumped_total = 0
         while True:
+            # 检查是否已触发ended
+            if self.wd.execute_script("return window.__videoDone;"):
+                print("\n  播放完成(ended事件)!")
+                self.handle_all_popups()
+                time.sleep(1)
+                self.dismiss_overlay()
+                self.wd.implicitly_wait(5)
+                return
+
             remaining_str = self._get_remaining_time()
             remaining_sec = self._parse_time(remaining_str)
             elapsed = total_seconds - remaining_sec
 
-            # 剩余少于3分钟时,不再跳跃,正常播完
+            # 剩余少于3分钟时,正常播完
             if remaining_sec <= 180:
                 print(f"\n  阶段3: 剩余{self._format_time(remaining_sec)},正常播完")
                 self._play_to_end()
@@ -121,8 +140,22 @@ class Main:
                 self._play_to_end()
                 return
 
-            # 跳跃后播放一小段让心跳报告新位置
             self._play_for_seconds(self.PLAY_AFTER_JUMP)
+
+    def _inject_ended_detector(self):
+        """注入JS监听video的ended事件"""
+        self.wd.execute_script("""
+            window.__videoDone = false;
+            var v = document.getElementById('video');
+            if (v) {
+                if (v.ended || v.currentTime >= v.duration - 0.5) {
+                    window.__videoDone = true;
+                }
+                v.addEventListener('ended', function() {
+                    window.__videoDone = true;
+                });
+            }
+        """)
 
     def _get_video_duration(self):
         """获取视频总时长（秒）"""
@@ -158,12 +191,23 @@ class Main:
             time.sleep(1)
 
     def _play_to_end(self):
-        """正常播放直到视频结束"""
+        """正常播放直到视频结束(JS ended事件检测)"""
         last_time = ""
         stall_count = 0
         while True:
             try:
                 self.handle_all_popups()
+
+                # JS ended检测
+                if self.wd.execute_script("return window.__videoDone;"):
+                    print("\n  播放完成(ended事件)!")
+                    self.handle_all_popups()
+                    time.sleep(1)
+                    self.dismiss_overlay()
+                    self.wd.implicitly_wait(5)
+                    return
+
+                # 备用: 时间检测
                 current = self._get_remaining_time()
                 if current != last_time:
                     print(f"\r  剩余时间: {current}", end='')
@@ -173,7 +217,7 @@ class Main:
                     stall_count += 1
 
                 if current == "00:00":
-                    print("\n  播放完成!")
+                    print("\n  播放完成(时间检测)!")
                     time.sleep(2)
                     self.handle_all_popups()
                     time.sleep(1)
@@ -298,8 +342,10 @@ class Main:
             # _click_and_watch 已经 back() 了,不需要再次返回
 
     def _click_and_watch(self, link_el, title):
-        """点击链接进入播放页并等待视频完成,然后返回"""
-        # 关键: 用JavaScript直接跳转,绕过target="_blank"
+        """点击链接进入播放页并等待视频完成,然后返回课程列表页"""
+        # 保存课程列表页URL,用于完成后直接导航回来
+        course_page_url = self.wd.current_url
+
         href = link_el.get_attribute("href")
         if href:
             self.wd.get(href)
@@ -308,8 +354,8 @@ class Main:
         time.sleep(2)
         self.handle_all_popups()
         self.wait_for_video_complete(title)
-        # 返回
-        self.wd.back()
+        # 用get回到课程列表(比back可靠,不依赖history)
+        self.wd.get(course_page_url)
         time.sleep(2)
         self.handle_all_popups()
 
