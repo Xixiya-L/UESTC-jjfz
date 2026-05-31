@@ -197,8 +197,13 @@ class Main:
             dur = item.find_element(By.CSS_SELECTOR, 'span').text.strip() if item.find_elements(By.CSS_SELECTOR, 'span') else ''
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
 
-            # 点击侧边栏视频链接
-            link.click()
+            # 滚动侧边栏到链接位置,再用JS点击(防止滚动后不可点击)
+            self.wd.execute_script("""
+                var el = arguments[0];
+                el.scrollIntoView({block: 'center'});
+            """, link)
+            time.sleep(0.3)
+            self.wd.execute_script("arguments[0].click();", link)
             time.sleep(2)
 
             # 注入ended检测+拦截reload

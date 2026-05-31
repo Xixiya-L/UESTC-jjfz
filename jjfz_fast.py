@@ -248,7 +248,14 @@ class Main:
                 pass
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
 
-            link.click()
+            # 滚动侧边栏到链接位置,再用JS点击(绕过可见性/滚动拦截)
+            self.wd.execute_script("""
+                var el = arguments[0];
+                var container = el.closest('.video_lists') || el.parentElement;
+                el.scrollIntoView({block: 'center'});
+            """, link)
+            time.sleep(0.3)
+            self.wd.execute_script("arguments[0].click();", link)
             time.sleep(2)
             self._inject_ended_detector()
             self._click_play_button()
