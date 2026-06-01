@@ -72,17 +72,14 @@ except Exception as e:
     print("请检查网络连接")
     sys.exit(1)
 
-SYSTEM_PROMPT = """你是党史考试助手,会根据题目和全部选项选出所有正确答案。
-严格按以下格式回复,不要解释,不要多余文字:
+SYSTEM_PROMPT = """你是党史考试助手,根据题目选出正确答案。严格按格式回复,不要解释:
 
-- 单选题/判断题: 只返回一个字母,如 A
-- 多选题: 返回所有正确选项的字母,用|分隔,如 A|B|C
+- 单选题/判断题: 一个字母,如 A
+- 多选题: 所有正确字母,用|分隔,如 A|B|C
+- 填空题: 直接输出答案文字,不超过20字,如 民主集中
 
-示例:
-单选: 党的宗旨是什么? → A
-多选: 社会主义核心价值观包括?(多选) → A|B|C|D
+重要: 多选题必须选出所有正确选项!"""
 
-重要: 多选题必须选出所有正确选项,不能只选一个!"""
 
 
 class ExamBot:
@@ -146,6 +143,58 @@ class ExamBot:
             self.log(f"  LLM失败: {e}")
             return ["A"]
 
+    # ====== 填空题专用 ======
+    def _ask_llm_blank(self, question):
+        """填空题: 返回纯文本答案"""
+        payload = {
+            "model": MODEL,
+            "messages": [
+                {"role": "system", "content": "你是党史考试助手。根据题目给出填空答案,只输出答案文字,不超过20字,不要解释。如: 民主集中制"},
+                {"role": "user", "content": f"填空题: {question}\n答案:"}
+            ],
+            "temperature": 0.1,
+            "max_tokens": 30
+        }
+        headers = {"Authorization": f"Bearer {DEEPSEEK_KEY}", "Content-Type": "application/json"}
+        try:
+            self.total_llm_calls += 1
+            resp = requests.post(DEEPSEEK_URL, json=payload, headers=headers, timeout=20)
+            raw = resp.json()["choices"][0]["message"]["content"].strip()
+            self.log(f"  LLM填空: {raw}")
+            # 清理多余标点
+            raw = re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$', '', raw)
+            return raw
+        except Exception as e:
+            self.log(f"  LLM失败: {e}")
+            return ""
+
+    def _answer_fill_blank(self, blank_info, answer_text):
+        """填写填空题并触发提交"""
+        if not answer_text:
+            self.log("  [警告] LLM未返回填空答案")
+            return
+        try:
+            inp = blank_info['__blank_input']
+            # 清空并输入答案
+            inp.clear()
+            inp.send_keys(answer_text)
+            self.log(f"  填入: {answer_text}")
+            time.sleep(0.5)
+            # 触发blur事件提交答案
+            self.wd.execute_script("arguments[0].dispatchEvent(new Event('blur'));", inp)
+            time.sleep(0.3)
+            # 点击保存按钮
+            try:
+                save_btn = self.wd.find_element(By.CSS_SELECTOR, '.n_exam_pages a')
+                if save_btn.is_displayed():
+                    save_btn.click()
+                    time.sleep(0.3)
+            except Exception:
+                pass
+            self._check_answer_recorded()
+        except Exception as e:
+            self.log(f"  填空失败: {e}")
+
     # ====== 题目读取 ======
     def _read_question(self):
         self.wd.implicitly_wait(0)
@@ -154,6 +203,16 @@ class ExamBot:
             q = re.sub(r'^\d+\.\s*', '', q)
         except Exception:
             q = ""
+        # 检测填空题
+        try:
+            blank_input = self.wd.find_element(By.CSS_SELECTOR, '.summary_question')
+            qid = blank_input.get_attribute('qid') or ''
+            self.wd.implicitly_wait(3)
+            self.log(f"  题型: 填空题")
+            return q, {'__blank_qid': qid, '__blank_input': blank_input}, [], False
+        except Exception:
+            pass
+
         is_multi = False
         inputs = self.wd.find_elements(By.CSS_SELECTOR, '.answer_list_box input, .answer_list input')
         for inp in inputs:
@@ -235,8 +294,22 @@ class ExamBot:
         for i in range(1, total + 1):
             self.log(f"\n--- 第{i}/{total}题 ---")
             q, options, option_texts, is_multi = self._read_question()
-            if not q or not options:
+            if not q:
                 self.log("  [错误] 题目读取失败,跳过")
+                self._click_next(i, total)
+                continue
+
+            # 填空题特殊处理
+            if isinstance(options, dict) and '__blank_qid' in options:
+                blank_info = options
+                self.log(f"  题目: {q[:80]}...")
+                answer_text = self._ask_llm_blank(q)
+                self._answer_fill_blank(blank_info, answer_text)
+                self._click_next(i, total)
+                continue
+
+            if not options:
+                self.log("  [错误] 选项读取失败,跳过")
                 self._click_next(i, total)
                 continue
             self.log(f"  题目: {q[:80]}...")

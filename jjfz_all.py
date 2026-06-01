@@ -239,10 +239,10 @@ def brush_videos(lesson_name, lesson_id):
         log("  未找到对应按钮,跳过")
 
 # ====== 刷题模块(精简自jjfz_exam.py) ======
-SYSTEM_PROMPT = """你是党史考试助手,根据题目和选项选出所有正确答案。
-严格按格式回复,不要解释:
+SYSTEM_PROMPT = """你是党史考试助手,根据题目选出正确答案。严格按格式回复,不要解释:
 - 单选题/判断题: 一个字母,如 A
 - 多选题: 所有正确字母,用|分隔,如 A|B|C
+- 填空题: 直接输出答案文字,不超过20字
 重要: 多选题必须选出所有正确选项!"""
 
 def ask_llm(question, options_text, is_multi):
@@ -266,7 +266,14 @@ def read_question():
     wd.implicitly_wait(0)
     try: q = re.sub(r'^\d+\.\s*','',wd.find_element(By.CSS_SELECTOR,'.exam_h2').text.strip())
     except Exception: q = ""
-    is_multi = any(inp.get_attribute('type')=='checkbox' for inp in
+    # 填空检测
+    try:
+        inp = wd.find_element(By.CSS_SELECTOR,'.summary_question')
+        qid = inp.get_attribute('qid') or ''
+        wd.implicitly_wait(3)
+        return q, {'__blank_qid':qid,'__blank':inp}, [], False
+    except Exception: pass
+    is_multi = any(ip.get_attribute('type')=='checkbox' for ip in
         wd.find_elements(By.CSS_SELECTOR,'.answer_list_box input, .answer_list input'))
     options = {}; option_texts = []
     for ul_sel in ['.answer_list_box ul','.answer_list ul']:
@@ -285,6 +292,34 @@ def read_question():
         except Exception: pass
     wd.implicitly_wait(3)
     return q, options, option_texts, is_multi
+
+def ask_llm_blank(question):
+    payload = {"model":"deepseek-chat","messages":[
+        {"role":"system","content":"你是党史考试助手。给出填空答案,只输出答案文字,不超过20字,不要解释。"},
+        {"role":"user","content":f"填空题: {question}\n答案:"}
+    ],"temperature":0.1,"max_tokens":30}
+    h = {"Authorization":f"Bearer {DEEPSEEK_KEY}","Content-Type":"application/json"}
+    try:
+        r = requests.post("https://api.deepseek.com/chat/completions",json=payload,headers=h,timeout=20)
+        raw = r.json()["choices"][0]["message"]["content"].strip()
+        log(f"  LLM填空: {raw}")
+        return re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$','',raw)
+    except Exception as e:
+        log(f"  LLM失败: {e}"); return ""
+
+def answer_fill_blank(blank_info, answer_text):
+    if not answer_text: log("  [警告] LLM未返回填空答案"); return
+    try:
+        inp = blank_info['__blank']
+        inp.clear(); inp.send_keys(answer_text)
+        log(f"  填入: {answer_text}"); time.sleep(0.5)
+        wd.execute_script("arguments[0].dispatchEvent(new Event('blur'));",inp)
+        time.sleep(0.3)
+        try:
+            sv = wd.find_element(By.CSS_SELECTOR,'.n_exam_pages a')
+            if sv.is_displayed(): sv.click(); time.sleep(0.3)
+        except Exception: pass
+    except Exception as e: log(f"  填空失败: {e}")
 
 def click_answer(letters, options):
     for l in letters:
@@ -348,9 +383,17 @@ def brush_exam(name, lesson_id):
         for i in range(1, total+1):
             log(f"\n  第{i}/{total}题")
             q, opts, otexts, multi = read_question()
-            if not q or not opts:
+            if not q:
                 log("  读取失败,跳过"); click_next(i,total); continue
             log(f"  题: {q[:60]}...")
+            # 填空
+            if isinstance(opts, dict) and '__blank_qid' in opts:
+                ans = ask_llm_blank(q)
+                answer_fill_blank(opts, ans)
+                click_next(i,total)
+                continue
+            if not opts:
+                log("  选项读取失败,跳过"); click_next(i,total); continue
             valid = [l for l in ask_llm(q,otexts,multi) if l in opts] or ["A"]
             log(f"  选: {valid}")
             click_answer(valid, opts)
