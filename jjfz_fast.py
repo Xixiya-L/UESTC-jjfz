@@ -274,6 +274,8 @@ class Main:
 
     # ====== 课程列表 ======
     def _enter_play_page_from_item(self, item):
+        """进入播放页处理所有视频,完成后用URL导航回课程页"""
+        course_url = self.wd.current_url  # 保存课程页URL
         sub_links = item.find_elements(By.CSS_SELECTOR, 'div.lesson1_a dl dd a')
         sub_links = [a for a in sub_links if a.is_displayed()]
         if sub_links:
@@ -281,7 +283,7 @@ class Main:
             time.sleep(2)
             self.dismiss_overlay()
             self._process_play_page()
-            self.wd.back()
+            self.wd.get(course_url)
             time.sleep(2)
             self.dismiss_overlay()
         else:
@@ -297,7 +299,7 @@ class Main:
             time.sleep(2)
             self.dismiss_overlay()
             self._process_play_page()
-            self.wd.back()
+            self.wd.get(course_url)
             time.sleep(2)
             self.dismiss_overlay()
 
