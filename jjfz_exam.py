@@ -295,31 +295,30 @@ class ExamBot:
 
     # ====== 单次测试 ======
     def _take_one_exam(self):
-        total = self._get_total_questions()
         self.log(f"\n{'='*40}")
-        self.log(f"开始答题,共{total}题")
+        self.log(f"开始答题(自动检测终点)")
         self.log(f"{'='*40}")
-        for i in range(1, total + 1):
-            self.log(f"\n--- 第{i}/{total}题 ---")
+        answered = 0
+        while True:
+            qnum = self._get_current_qnum()
+            answered += 1
+            self.log(f"\n--- 第{qnum}题 (已答{answered-1}题) ---")
             q, options, option_texts, is_multi = self._read_question()
             if not q:
                 self.log("  [错误] 题目读取失败,跳过")
-                self._click_next(i, total)
-                continue
+                if not self._click_next(): break; continue
 
-            # 填空题特殊处理
+            # 填空题
             if isinstance(options, dict) and '__blank_qid' in options:
-                blank_info = options
                 self.log(f"  题目: {q[:80]}...")
-                answer_text = self._ask_llm_blank(q)
-                self._answer_fill_blank(blank_info, answer_text)
-                self._click_next(i, total)
-                continue
+                a = self._ask_llm_blank(q)
+                self._answer_fill_blank(options, a)
+                if not self._click_next(): break; continue
 
             if not options:
                 self.log("  [错误] 选项读取失败,跳过")
-                self._click_next(i, total)
-                continue
+                if not self._click_next(): break; continue
+
             self.log(f"  题目: {q[:80]}...")
             letters = self._ask_llm(q, option_texts, is_multi)
             valid = [l for l in letters if l in options]
@@ -328,33 +327,40 @@ class ExamBot:
                 valid = ["A"]
             self.log(f"  最终选择: {valid}")
             self._click_answer(valid, options)
-            self._click_next(i, total)
+            if not self._click_next():
+                break
         self.log(f"\n===== 全部作答完成,LLM调用{self.total_llm_calls}次 =====")
         return self._submit_and_get_score()
 
-    def _click_next(self, i, total):
-        if i >= total:
-            return
-        time.sleep(0.5)
+    def _get_current_qnum(self):
+        """获取当前题号"""
         try:
-            self.wd.find_element(By.CSS_SELECTOR, '#next_question').click()
-            time.sleep(0.8)
-            return
+            txt = self.wd.find_element(By.CSS_SELECTOR, '.exam_pages span').text.strip()
+            return int(txt.split('/')[0])
         except Exception:
-            pass
+            return 0
+
+    def _click_next(self):
+        """点击下一题,返回是否成功(题号变化了)"""
+        before = self._get_current_qnum()
+        time.sleep(0.3)
+        # 方法1: 下一题按钮
         try:
-            lis = self.wd.find_elements(By.CSS_SELECTOR, '.exam_ul li')
-            if i < len(lis):
-                lis[i].click()
+            btn = self.wd.find_element(By.CSS_SELECTOR, '#next_question')
+            if btn.is_displayed():
+                btn.click()
                 time.sleep(0.8)
         except Exception:
-            pass
-
-    def _get_total_questions(self):
-        try:
-            return len(self.wd.find_elements(By.CSS_SELECTOR, '.exam_ul li'))
-        except Exception:
-            return 20
+            # 方法2: 侧边栏
+            try:
+                lis = self.wd.find_elements(By.CSS_SELECTOR, '.exam_ul li')
+                if before < len(lis):
+                    lis[before].click()
+                    time.sleep(0.8)
+            except Exception:
+                pass
+        after = self._get_current_qnum()
+        return after != before
 
     def _submit_and_get_score(self):
         time.sleep(2)

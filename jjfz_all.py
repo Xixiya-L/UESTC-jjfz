@@ -337,19 +337,23 @@ def click_answer(letters, options):
         except Exception as e: log(f"  点击{l}失败: {e}")
     time.sleep(1)
 
-def click_next(i, total):
-    if i >= total: return
-    time.sleep(0.5)
-    try: wd.find_element(By.CSS_SELECTOR,'#next_question').click(); time.sleep(0.8)
+def get_current_qnum():
+    try: return int(wd.find_element(By.CSS_SELECTOR,'.exam_pages span').text.strip().split('/')[0])
+    except Exception: return 0
+
+def click_next():
+    """点下一题,返回True=成功移动, False=已到末尾"""
+    b = get_current_qnum()
+    time.sleep(0.3)
+    try:
+        btn = wd.find_element(By.CSS_SELECTOR,'#next_question')
+        if btn.is_displayed(): btn.click(); time.sleep(0.8)
     except Exception:
         try:
             lis = wd.find_elements(By.CSS_SELECTOR,'.exam_ul li')
-            if i < len(lis): lis[i].click(); time.sleep(0.8)
+            if b < len(lis): lis[b].click(); time.sleep(0.8)
         except Exception: pass
-
-def get_total_questions():
-    try: return len(wd.find_elements(By.CSS_SELECTOR,'.exam_ul li'))
-    except Exception: return 20
+    return get_current_qnum() != b
 
 def submit_and_get_score():
     time.sleep(2)
@@ -385,25 +389,24 @@ def brush_exam(name, lesson_id):
         wd.get(exam_url); time.sleep(3); handle_popups()
         if 'exam' not in wd.current_url:
             log("  未进入考试页面,跳过"); return
-        total = get_total_questions()
-        for i in range(1, total+1):
-            log(f"\n  第{i}/{total}题")
+        while True:
+            qnum = get_current_qnum()
+            log(f"\n  第{qnum}题")
             q, opts, otexts, multi = read_question()
             if not q:
-                log("  读取失败,跳过"); click_next(i,total); continue
+                log("  读取失败,跳过")
+                if not click_next(): break; continue
             log(f"  题: {q[:60]}...")
-            # 填空
             if isinstance(opts, dict) and '__blank_qid' in opts:
-                ans = ask_llm_blank(q)
-                answer_fill_blank(opts, ans)
-                click_next(i,total)
-                continue
+                answer_fill_blank(opts, ask_llm_blank(q))
+                if not click_next(): break; continue
             if not opts:
-                log("  选项读取失败,跳过"); click_next(i,total); continue
+                log("  选项失败,跳过")
+                if not click_next(): break; continue
             valid = [l for l in ask_llm(q,otexts,multi) if l in opts] or ["A"]
             log(f"  选: {valid}")
             click_answer(valid, opts)
-            click_next(i,total)
+            if not click_next(): break
         score = submit_and_get_score()
         if score >= 85:
             log(f"  ✓ 达标! {score}≥85"); return
