@@ -306,22 +306,44 @@ class Main:
         self.wd.get(self.base_url)
         time.sleep(2)
         self.dismiss_overlay()
-        btns = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
-        total = len(btns)
-        print(f"===== 共{total}门课程 =====")
-        for li in range(total):
-            self.wd.get(self.base_url)
+
+        # 获取所有课程li,解析必读课件计数
+        course_items = self.wd.find_elements(By.CSS_SELECTOR, 'ul.lesson_c_ul > li')
+        course_info = []
+        for item in course_items:
+            try:
+                dds = item.find_elements(By.CSS_SELECTOR, 'dl.lesson_center_dl dd')
+                total_req = 0
+                done_req = 0
+                for dd in dds:
+                    txt = dd.text.strip()
+                    if '必读课件' in txt and '已完成' not in txt:
+                        total_req = int(txt.replace('必读课件：', '').strip())
+                    elif '已完成必读课件' in txt:
+                        done_req = int(txt.replace('已完成必读课件：', '').strip())
+                btn = item.find_element(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
+                name = item.find_element(By.CSS_SELECTOR, 'h2').text
+                completed = (total_req > 0 and total_req == done_req)
+                course_info.append((name, btn, completed, total_req, done_req))
+            except Exception:
+                pass
+
+        remaining = sum(1 for c in course_info if not c[2])
+        print(f"===== 共{len(course_info)}门课程, {remaining}门未完成 =====")
+
+        for li, (name, btn, completed, total_req, done_req) in enumerate(course_info):
+            if completed:
+                print(f"\n课程 {li+1}/{len(course_info)}: {name} ({done_req}/{total_req}) - 已完成,跳过")
+                continue
+
+            print(f"\n{'='*50}")
+            print(f"课程 {li+1}/{len(course_info)}: {name} ({done_req}/{total_req})")
+            print(f"{'='*50}")
+
+            self.wd.get(self.base_url)  # 回到主列表确保按钮可点击
             time.sleep(2)
             btns = self.wd.find_elements(By.CSS_SELECTOR, 'div.lesson_center_a a.study')
             if li >= len(btns): continue
-            try:
-                name = (btns[li].find_element(By.XPATH, '../../..')
-                        .find_element(By.CSS_SELECTOR, 'h2').text)
-            except Exception:
-                name = f"课程{li+1}"
-            print(f"\n{'='*50}")
-            print(f"课程 {li+1}/{total}: {name}")
-            print(f"{'='*50}")
             btns[li].click()
             time.sleep(2)
             self.dismiss_overlay()
@@ -333,7 +355,8 @@ class Main:
                 print("未找到必修Tab")
             self.dismiss_overlay()
             self.process_all_pages()
-            print(f"\n>>> 课程{li+1}/{total} 完成!")
+            print(f"\n>>> 课程{li+1}/{len(course_info)} 完成!")
+
         print("\n===== 全部课程学习完成! =====")
 
 
