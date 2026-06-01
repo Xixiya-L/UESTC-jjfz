@@ -245,6 +245,18 @@ SYSTEM_PROMPT = """你是党史考试助手,根据题目选出正确答案。严
 - 填空题: 直接输出答案文字,不超过20字
 重要: 多选题必须选出所有正确选项!"""
 
+def call_api(payload, retries=3):
+    h = {"Authorization":f"Bearer {DEEPSEEK_KEY}","Content-Type":"application/json"}
+    for attempt in range(retries):
+        try:
+            r = requests.post("https://api.deepseek.com/chat/completions",json=payload,headers=h,timeout=20)
+            if r.status_code == 200: return r.json()
+            log(f"  API状态{r.status_code},重试{attempt+1}/{retries}")
+        except Exception as e:
+            log(f"  API错误(尝试{attempt+1}/{retries}): {e}")
+            if attempt < retries-1: time.sleep(2*(attempt+1))
+    return None
+
 def ask_llm(question, options_text, is_multi):
     qtype = "【多选题-必须选出所有正确选项】" if is_multi else "【单选题/判断题】"
     opts = "\n".join(options_text)
@@ -252,15 +264,12 @@ def ask_llm(question, options_text, is_multi):
         {"role":"system","content":SYSTEM_PROMPT},
         {"role":"user","content":f"{qtype}\n题目: {question}\n选项:\n{opts}\n请输出正确选项字母:"}
     ],"temperature":0.1,"max_tokens":60}
-    h = {"Authorization":f"Bearer {DEEPSEEK_KEY}","Content-Type":"application/json"}
-    try:
-        r = requests.post("https://api.deepseek.com/chat/completions",json=payload,headers=h,timeout=20)
-        raw = r.json()["choices"][0]["message"]["content"].strip()
-        log(f"  LLM: {raw}")
-        letters = [ch for ch in raw.upper() if 'A'<=ch<='H']
-        return list(dict.fromkeys(letters)) or ["A"]
-    except Exception as e:
-        log(f"  LLM失败: {e}"); return ["A"]
+    data = call_api(payload)
+    if not data: log("  LLM失败"); return ["A"]
+    raw = data["choices"][0]["message"]["content"].strip()
+    log(f"  LLM: {raw}")
+    letters = [ch for ch in raw.upper() if 'A'<=ch<='H']
+    return list(dict.fromkeys(letters)) or ["A"]
 
 def read_question():
     wd.implicitly_wait(0)
@@ -298,14 +307,11 @@ def ask_llm_blank(question):
         {"role":"system","content":"你是党史考试助手。给出填空答案,只输出答案文字,不超过20字,不要解释。"},
         {"role":"user","content":f"填空题: {question}\n答案:"}
     ],"temperature":0.1,"max_tokens":30}
-    h = {"Authorization":f"Bearer {DEEPSEEK_KEY}","Content-Type":"application/json"}
-    try:
-        r = requests.post("https://api.deepseek.com/chat/completions",json=payload,headers=h,timeout=20)
-        raw = r.json()["choices"][0]["message"]["content"].strip()
-        log(f"  LLM填空: {raw}")
-        return re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$','',raw)
-    except Exception as e:
-        log(f"  LLM失败: {e}"); return ""
+    data = call_api(payload)
+    if not data: log("  LLM填空失败"); return ""
+    raw = data["choices"][0]["message"]["content"].strip()
+    log(f"  LLM填空: {raw}")
+    return re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$','',raw)
 
 def answer_fill_blank(blank_info, answer_text):
     if not answer_text: log("  [警告] LLM未返回填空答案"); return

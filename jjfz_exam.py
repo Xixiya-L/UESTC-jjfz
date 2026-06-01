@@ -100,6 +100,21 @@ class ExamBot:
         print(*args, flush=True)
 
     # ====== LLM ======
+    def _call_api(self, payload, retries=3):
+        """带重试的API调用"""
+        headers = {"Authorization": f"Bearer {DEEPSEEK_KEY}", "Content-Type": "application/json"}
+        for attempt in range(retries):
+            try:
+                resp = requests.post(DEEPSEEK_URL, json=payload, headers=headers, timeout=20)
+                if resp.status_code == 200:
+                    return resp.json()
+                self.log(f"  API状态{resp.status_code},重试{attempt+1}/{retries}")
+            except Exception as e:
+                self.log(f"  API错误(尝试{attempt+1}/{retries}): {e}")
+                if attempt < retries - 1:
+                    time.sleep(2 * (attempt + 1))  # 递增等待
+        return None
+
     def _ask_llm(self, question, options_text, is_multi):
         qtype = "【多选题-必须选出所有正确选项】" if is_multi else "【单选题/判断题】"
         options_str = "\n".join(options_text)
@@ -118,30 +133,26 @@ class ExamBot:
             "temperature": 0.1,
             "max_tokens": 60
         }
-        headers = {"Authorization": f"Bearer {DEEPSEEK_KEY}", "Content-Type": "application/json"}
-
-        try:
-            self.total_llm_calls += 1
-            resp = requests.post(DEEPSEEK_URL, json=payload, headers=headers, timeout=20)
-            data = resp.json()
-            raw = data["choices"][0]["message"]["content"].strip()
-            self.log(f"  LLM原始返回: {raw}")
-            letters = []
-            for ch in raw.upper():
-                if 'A' <= ch <= 'H':
-                    letters.append(ch)
-            if not letters:
-                letters = ["A"]
-            seen = set()
-            result = []
-            for l in letters:
-                if l not in seen:
-                    seen.add(l)
-                    result.append(l)
-            return result
-        except Exception as e:
-            self.log(f"  LLM失败: {e}")
+        self.total_llm_calls += 1
+        data = self._call_api(payload)
+        if not data:
+            self.log("  LLM API调用失败(已重试)")
             return ["A"]
+        raw = data["choices"][0]["message"]["content"].strip()
+        self.log(f"  LLM原始返回: {raw}")
+        letters = []
+        for ch in raw.upper():
+            if 'A' <= ch <= 'H':
+                letters.append(ch)
+        if not letters:
+            letters = ["A"]
+        seen = set()
+        result = []
+        for l in letters:
+            if l not in seen:
+                seen.add(l)
+                result.append(l)
+        return result
 
     # ====== 填空题专用 ======
     def _ask_llm_blank(self, question):
@@ -155,18 +166,15 @@ class ExamBot:
             "temperature": 0.1,
             "max_tokens": 30
         }
-        headers = {"Authorization": f"Bearer {DEEPSEEK_KEY}", "Content-Type": "application/json"}
-        try:
-            self.total_llm_calls += 1
-            resp = requests.post(DEEPSEEK_URL, json=payload, headers=headers, timeout=20)
-            raw = resp.json()["choices"][0]["message"]["content"].strip()
-            self.log(f"  LLM填空: {raw}")
-            # 清理多余标点
-            raw = re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$', '', raw)
-            return raw
-        except Exception as e:
-            self.log(f"  LLM失败: {e}")
+        self.total_llm_calls += 1
+        data = self._call_api(payload)
+        if not data:
+            self.log("  LLM填空API调用失败(已重试)")
             return ""
+        raw = data["choices"][0]["message"]["content"].strip()
+        self.log(f"  LLM填空: {raw}")
+        raw = re.sub(r'^[：:、，,。\.\s]+|[：:、，,。\.\s]+$', '', raw)
+        return raw
 
     def _answer_fill_blank(self, blank_info, answer_text):
         """填写填空题并触发提交"""
