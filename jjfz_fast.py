@@ -227,20 +227,36 @@ class Main:
         total = len(queue)
         print(f"  侧边栏共{total}个待处理视频")
 
+        if total == 0:
+            self._play_if_video_exists()
+            self.wd.implicitly_wait(5)
+            return
+
         for idx, (href, title, dur) in enumerate(queue):
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
             self._completed_sidebar_hrefs.add(href)
-
-            # 用 wd.get() 直接导航 → 干净加载新页面,取消旧页面的AJAX
             self.wd.get(href)
             time.sleep(2)
             self._inject_ended_detector()
             self._click_play_button()
             self._wait_for_video_fast(title)
-            # finished → loop to next. 下次wd.get()会取消上一个页面的任何弹出
 
         self.wd.implicitly_wait(5)
         print("  侧边栏全部完成!")
+
+    def _play_if_video_exists(self):
+        """当前页如果有video#video且未完成,直接播放"""
+        try:
+            self.wd.find_element(By.CSS_SELECTOR, 'video#video')
+        except Exception:
+            return
+        done = self.wd.execute_script(
+            "var v=document.getElementById('video');return v?(v.ended||v.currentTime>=v.duration-0.5):true;")
+        if not done:
+            print("  当前页面有视频,直接播放")
+            self._inject_ended_detector()
+            self._click_play_button()
+            self._wait_for_video_fast("当前页面视频")
 
     # ====== 课程列表 ======
     def _enter_play_page_from_item(self, item):

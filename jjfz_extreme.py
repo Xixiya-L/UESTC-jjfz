@@ -105,9 +105,9 @@ class Main:
 
         self.wd.implicitly_wait(0)
 
-        # 等待5秒(极小,不触发30秒心跳)
-        print("  播放5秒...")
-        for _ in range(5):
+        # 等待2秒(极小,不触发30秒心跳)
+        print("  播放2秒...")
+        for _ in range(2):
             self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 return
@@ -163,6 +163,12 @@ class Main:
         total = len(queue)
         print(f"  侧边栏共{total}个待处理视频")
 
+        if total == 0:
+            # 没有侧边栏或全部已完成 → 检查当前页是否有视频需要播放
+            self._play_if_video_exists()
+            self.wd.implicitly_wait(5)
+            return
+
         for idx, (href, title, dur) in enumerate(queue):
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
             self._completed_sidebar_hrefs.add(href)
@@ -174,6 +180,22 @@ class Main:
 
         self.wd.implicitly_wait(5)
         print("  侧边栏全部完成!")
+
+    def _play_if_video_exists(self):
+        """当前页如果有video#video且未完成,直接播放"""
+        try:
+            self.wd.find_element(By.CSS_SELECTOR, 'video#video')
+        except Exception:
+            return  # 没有视频元素
+        done = self.wd.execute_script(
+            "var v=document.getElementById('video');return v?(v.ended||v.currentTime>=v.duration-0.5):true;")
+        if not done:
+            print("  当前页面有视频,直接播放")
+            self._inject_ended_detector()
+            self._click_play_button()
+            self._seek_to_end_and_wait("当前页面视频")
+        else:
+            print("  当前页面视频已完成")
 
     # ====== 课程列表 ======
     def _enter_play_page_from_item(self, item):

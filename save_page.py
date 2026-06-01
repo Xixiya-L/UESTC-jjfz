@@ -1,31 +1,50 @@
 """
 诊断工具：连接已打开的Chrome调试窗口，保存当前页面的HTML和关键元素信息。
-使用方法：在Chrome中进入视频播放页面后，运行:
+使用方法：在Chrome中进入需要分析的页面后，运行:
     python save_page.py
 """
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
 import time, os
 
 opt = Options()
 opt.add_experimental_option("debuggerAddress", "127.0.0.1:9222")
 wd = webdriver.Chrome(service=Service('chromedriver.exe'), options=opt)
-wd.implicitly_wait(3)
 
-# 当前页面信息
-print(f"URL: {wd.current_url}")
-print(f"Title: {wd.title}")
+# 超时设短一点,某些页面可能没有执行上下文
+wd.implicitly_wait(2)
 
-# 保存完整HTML
-html = wd.page_source
-filename = "播放页_" + wd.title.replace("/", "_").replace(" ", "_")[:30] + ".html"
-with open(filename, "w", encoding="utf-8") as f:
-    f.write(html)
-print(f"\n已保存: {filename}")
+# 获取页面信息(捕获超时/无上下文异常)
+try:
+    url = wd.current_url
+    print(f"URL: {url}")
+except Exception as e:
+    print(f"URL获取失败: {type(e).__name__}")
+    url = "unknown"
 
-# 提取关键元素选择器供分析
+try:
+    title = wd.title
+    print(f"Title: {title}")
+except Exception as e:
+    print(f"Title获取失败: {type(e).__name__}")
+    title = "unknown"
+
+# 保存HTML(可能在iframe内,尝试主页面和所有iframe)
+try:
+    html = wd.page_source
+    if html:
+        safe_title = title.replace("/", "_").replace(" ", "_").replace(":", "_")[:30]
+        filename = f"播放页_{safe_title}.html"
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write(html)
+        print(f"已保存: {filename}")
+    else:
+        print("page_source为空")
+except Exception as e:
+    print(f"page_source获取失败: {type(e).__name__}")
+
+# 提取关键元素选择器(每个选择器单独try)
 print("\n===== 页面关键元素诊断 =====")
 checks = {
     "视频播放器容器": ["#wrapper", "video", ".plyr", "[class*='player']"],
@@ -41,7 +60,7 @@ for name, selectors in checks.items():
     found = False
     for sel in selectors:
         try:
-            els = wd.find_elements(By.CSS_SELECTOR, sel)
+            els = wd.find_elements("css selector", sel)
             if els:
                 print(f"  ✅ {name}: {sel} (找到{len(els)}个)")
                 found = True
@@ -51,5 +70,8 @@ for name, selectors in checks.items():
     if not found:
         print(f"  ❌ {name}: 未找到")
 
-print("\n诊断完成! 请将生成的HTML文件发给我。")
-wd.quit()
+print("\n诊断完成!")
+try:
+    wd.quit()
+except Exception:
+    pass
