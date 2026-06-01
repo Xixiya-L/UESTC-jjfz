@@ -70,7 +70,16 @@ class Main:
         return False
 
     def _inject_ended_detector(self):
+        """注入ended监听+拦截reload"""
         self.wd.execute_script("""
+            try {
+                Object.defineProperty(window.location, 'reload', {
+                    value: function() {},
+                    writable: false
+                });
+            } catch(e) {
+                window.location.reload = function() {};
+            }
             window.__videoDone = false;
             var v = document.getElementById('video');
             if (v) {
@@ -85,10 +94,9 @@ class Main:
 
     def _seek_to_end_and_wait(self, title=""):
         """
-        激进策略:
-        1. 播15秒让系统有记录(但不超过30秒心跳)
-        2. 跳到视频末尾(duration - 0.1)
-        3. 等待ended事件触发 → 定时器被clear → 服务器记录完成
+        激进策略: 播5秒建立状态 → 直接跳到视频终点触发ended
+        ended时顺序: ended事件→clearInterval心条→resource_record
+        心条永不被触发,服务器无对比数据
         """
         print(f"  激进快进: {title}")
         if self.wd.execute_script("return window.__videoDone;"):
@@ -97,59 +105,32 @@ class Main:
 
         self.wd.implicitly_wait(0)
 
-        # 获取视频时长
-        dur = 0
-        try:
-            dur = self.wd.execute_script(
-                "var v=document.getElementById('video');return v?v.duration:0;")
-            dur = int(dur) if dur else 0
-        except Exception:
-            pass
-        if not dur:
-            try:
-                spans = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists li span')
-                if spans:
-                    p = spans[0].text.strip().split(':')
-                    if len(p) == 3: dur = int(p[0])*3600+int(p[1])*60+int(p[2])
-                    elif len(p) == 2: dur = int(p[0])*60+int(p[1])
-            except Exception:
-                pass
-        if not dur: dur = 600
-        print(f"  总时长: {dur//60:02d}:{dur%60:02d}")
-
-        # 阶段1: 正常播放15秒(给予合理"观看时间",但不触30秒心跳)
-        print("  播放15秒建立基线...")
-        for _ in range(15):
+        # 等待5秒(极小,不触发30秒心跳)
+        print("  播放5秒...")
+        for _ in range(5):
             self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
-                print("\n  [ended] 播放已提前完成")
                 return
             time.sleep(1)
 
-        # 阶段2: 直接跳到末尾(火狐拖进度条已验证此方式有效)
-        print("  跳到末尾...")
+        # 直接跳到终点(duration位置,立即触发ended)
         try:
-            v = self.wd.find_element(By.CSS_SELECTOR, 'video#video')
-            self.wd.execute_script(
-                f"arguments[0].currentTime = arguments[0].duration - 0.1;", v)
+            self.wd.execute_script("""
+                var v = document.getElementById('video');
+                if (v && v.duration && v.duration > 0) {
+                    v.currentTime = v.duration;
+                }
+            """)
         except Exception as e:
             print(f"  跳转失败: {e}")
             return
 
-        # 阶段3: 等待ended触发(最多等10秒)
-        for _ in range(10):
-            self.handle_all_popups()
+        # 最多等3秒ended
+        for _ in range(3):
             if self.wd.execute_script("return window.__videoDone;"):
-                print("\n  [ended] 播放完成!")
+                print("  [ended] 完成!")
                 return
             time.sleep(1)
-
-        # 超时后备: 通过时间检测
-        for _ in range(10):
-            if self.wd.execute_script("return window.__videoDone;"):
-                print("\n  [ended] 完成!")
-                return
-            time.sleep(2)
 
     def _build_queue(self):
         """从当前页面侧边栏构建待播队列href列表"""
