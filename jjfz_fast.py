@@ -33,7 +33,7 @@ class Main:
             print("然后在浏览器中登录网站并进入课程页面,再运行本脚本。")
             raise
         self.wd.implicitly_wait(5)
-        # 记录本次会话已完成视频的链接href,替代依赖页面color:red
+        # 本地记录已完成视频href,不依赖页面color:red
         self._completed_sidebar_hrefs = set()
 
     # ====== 弹窗 ======
@@ -50,12 +50,11 @@ class Main:
         return False
 
     def handle_all_popups(self):
-        """播放中的弹窗: 允许所有按钮(首次提示'我知道了'、5分钟暂停'继续')"""
+        """播放中的弹窗: 仅播放过程中调用,ended时绝不调用"""
         self.click_if_exists('a.public_submit')
         self.click_if_exists('a.public_cancel')
 
     def dismiss_overlay(self):
-        """只从DOM移除遮罩不点击按钮"""
         try:
             self.wd.execute_script("""
                 var m = document.querySelector('.public_mask');
@@ -68,16 +67,8 @@ class Main:
         except Exception:
             pass
 
-    def dismiss_after_ended(self):
-        """视频播完: 绝不点击按钮(防止触发reload)"""
-        time.sleep(1)
-        self.dismiss_overlay()
-        self.wd.implicitly_wait(5)
-
     # ====== 播放页核心 ======
     def _click_play_button(self):
-        """先关首次弹窗,再点播放三角键"""
-        # 首次播放会弹出"您需要完整观看一遍课程视频",关闭它是安全的
         self.click_if_exists('a.public_submit', '首次提示弹窗')
         for sel in ['button.plyr__control--overlaid',
                      'button[data-plyr="play"]',
@@ -94,16 +85,8 @@ class Main:
         return False
 
     def _inject_ended_detector(self):
-        """注入JS: 监听ended + 拦截reload"""
+        """注入ended监听,当检测到完成后_Wait会立即返回"""
         self.wd.execute_script("""
-            try {
-                Object.defineProperty(window.location, 'reload', {
-                    value: function() { console.log('[脚本] 拦截reload'); },
-                    writable: false
-                });
-            } catch(e) {
-                window.location.reload = function() {};
-            }
             window.__videoDone = false;
             var v = document.getElementById('video');
             if (v) {
@@ -117,11 +100,10 @@ class Main:
         """)
 
     def _wait_for_video_fast(self, title=""):
-        """快速观看: 渐进式快进"""
+        """快速观看: 渐进式快进,ended后立即返回(不处理任何弹窗)"""
         print(f"  快速观看: {title}")
         if self.wd.execute_script("return window.__videoDone;"):
             print("  已完成,跳过")
-            self.dismiss_after_ended()
             return
 
         dur = self._get_duration()
@@ -131,20 +113,16 @@ class Main:
         # 阶段1: 正常播放建立心跳
         print("  阶段1: 建立心跳...")
         for _ in range(self.PLAY_BEFORE_JUMP):
-            self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
-                self.dismiss_after_ended()
                 return
             time.sleep(1)
 
         # 阶段2: 渐进跳跃
         jumped = 0
         while True:
-            self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
-                self.dismiss_after_ended()
                 return
 
             try:
@@ -167,26 +145,21 @@ class Main:
                 print(f"\r  跳至 {self._fmt(new_time)}/{self._fmt(dur)} (已跳{self._fmt(jumped)})", end='')
             except Exception as e:
                 print(f"\n  跳跃失败: {e}")
-                self._play_to_end()
                 return
 
             for _ in range(self.PLAY_AFTER_JUMP):
-                self.handle_all_popups()
                 if self.wd.execute_script("return window.__videoDone;"):
                     print("\n  [ended] 完成!")
-                    self.dismiss_after_ended()
                     return
                 time.sleep(1)
 
     def _play_to_end(self):
-        """正常播放直到ended"""
+        """正常播放直到ended(不处理弹窗,直接返回)"""
         lt = ""
         sc = 0
         while True:
-            self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
-                self.dismiss_after_ended()
                 return
             try:
                 el = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
@@ -198,7 +171,6 @@ class Main:
                     sc += 1
                 if t == "00:00":
                     print("\n  [时间] 完成!")
-                    self.dismiss_after_ended()
                     return
             except Exception:
                 pass
@@ -224,37 +196,10 @@ class Main:
             pass
         return 1800
 
-    def _get_next_sidebar_video(self):
-        """侧边栏: 找下一个未完成视频(同时检查color:red和本地已记录)"""
+    def _build_queue(self):
+        """从当前页面侧边栏构建待播队列href列表"""
+        queue = []
         items = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists ul li')
-        for i, item in enumerate(items):
-            try:
-                link = item.find_element(By.CSS_SELECTOR, 'a')
-                href = link.get_attribute('href') or ''
-                style = link.get_attribute('style') or ''
-                color_red = 'color:red' in style or 'color: red' in style
-                # 排除: 页面标记已完成 OR 本会话已播放过
-                if color_red or href in self._completed_sidebar_hrefs:
-                    continue
-                return i, item, link
-            except Exception:
-                pass
-        return -1, None, None
-
-    def _process_play_page(self):
-        """侧边栏循环: 逐个完成视频"""
-        items = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists ul li')
-        total = len(items)
-        print(f"  侧边栏共{total}个视频")
-        # 统计初始已完成
-        done_init = sum(
-            1 for item in items
-            if 'color:red' in (item.find_element(By.CSS_SELECTOR, 'a').get_attribute('style') or '')
-            or item.find_element(By.CSS_SELECTOR, 'a').get_attribute('href') in self._completed_sidebar_hrefs
-        )
-        print(f"  已完成: {done_init}/{total}")
-
-        # 预填充已完成的href到本地集合
         for item in items:
             try:
                 link = item.find_element(By.CSS_SELECTOR, 'a')
@@ -262,40 +207,40 @@ class Main:
                 style = link.get_attribute('style') or ''
                 if 'color:red' in style or 'color: red' in style:
                     self._completed_sidebar_hrefs.add(href)
+                    continue
+                if href in self._completed_sidebar_hrefs:
+                    continue
+                title = link.text.strip()
+                dur = ''
+                try:
+                    dur = item.find_element(By.CSS_SELECTOR, 'span').text.strip()
+                except Exception:
+                    pass
+                queue.append((href, title, dur))
             except Exception:
                 pass
+        return queue
 
-        while True:
-            idx, item, link = self._get_next_sidebar_video()
-            if idx < 0:
-                print("  侧边栏全部完成!")
-                break
+    def _process_play_page(self):
+        """构建队列后用wd.get(url)逐个播放,避免sidebar点击和弹窗干扰"""
+        queue = self._build_queue()
+        total = len(queue)
+        print(f"  侧边栏共{total}个待处理视频")
 
-            title = link.text.strip()
-            href = link.get_attribute('href') or ''
-            dur = ''
-            try:
-                dur = item.find_element(By.CSS_SELECTOR, 'span').text.strip()
-            except Exception:
-                pass
+        for idx, (href, title, dur) in enumerate(queue):
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
+            self._completed_sidebar_hrefs.add(href)
 
-            # 点击侧边栏链接进入该视频
-            self.wd.execute_script("""
-                var el = arguments[0];
-                el.scrollIntoView({block: 'center'});
-            """, link)
-            time.sleep(0.3)
-            self.wd.execute_script("arguments[0].click();", link)
+            # 用 wd.get() 直接导航 → 干净加载新页面,取消旧页面的AJAX
+            self.wd.get(href)
             time.sleep(2)
             self._inject_ended_detector()
             self._click_play_button()
-
-            # 先记录已处理,防止播放失败时重复
-            self._completed_sidebar_hrefs.add(href)
-
             self._wait_for_video_fast(title)
-            time.sleep(1)
+            # finished → loop to next. 下次wd.get()会取消上一个页面的任何弹出
+
+        self.wd.implicitly_wait(5)
+        print("  侧边栏全部完成!")
 
     # ====== 课程列表 ======
     def _enter_play_page_from_item(self, item):
