@@ -110,6 +110,7 @@ class Main:
         for _ in range(2):
             self.handle_all_popups()
             if self.wd.execute_script("return window.__videoDone;"):
+                self._wait_ajax_record()
                 return
             time.sleep(1)
 
@@ -125,12 +126,25 @@ class Main:
             print(f"  跳转失败: {e}")
             return
 
-        # 最多等3秒ended
+        # 最多等3秒ended + AJAX完成
         for _ in range(3):
             if self.wd.execute_script("return window.__videoDone;"):
                 print("  [ended] 完成!")
+                self._wait_ajax_record()
                 return
             time.sleep(1)
+
+    def _wait_ajax_record(self):
+        """等待resource_record AJAX完成(等"我知道了"弹窗出现或超时)"""
+        self.wd.implicitly_wait(0)
+        for _ in range(4):
+            try:
+                if self.wd.find_element(By.CSS_SELECTOR, 'a.public_submit').is_displayed():
+                    # 弹窗已出现,AJAX完成
+                    return
+            except Exception:
+                pass
+            time.sleep(0.5)
 
     def _build_queue(self):
         """从当前页面侧边栏构建待播队列href列表"""

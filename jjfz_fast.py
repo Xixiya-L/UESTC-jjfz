@@ -115,6 +115,7 @@ class Main:
         for _ in range(self.PLAY_BEFORE_JUMP):
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
+                self._wait_ajax_record()
                 return
             time.sleep(1)
 
@@ -123,6 +124,7 @@ class Main:
         while True:
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
+                self._wait_ajax_record()
                 return
 
             try:
@@ -160,6 +162,7 @@ class Main:
         while True:
             if self.wd.execute_script("return window.__videoDone;"):
                 print("\n  [ended] 完成!")
+                self._wait_ajax_record()
                 return
             try:
                 el = self.wd.find_element(By.CSS_SELECTOR, 'div[aria-label="Current time"]')
@@ -195,6 +198,17 @@ class Main:
         except Exception:
             pass
         return 1800
+
+    def _wait_ajax_record(self):
+        """等待resource_record AJAX完成(等弹窗出现或超时)"""
+        self.wd.implicitly_wait(0)
+        for _ in range(4):
+            try:
+                if self.wd.find_element(By.CSS_SELECTOR, 'a.public_submit').is_displayed():
+                    return
+            except Exception:
+                pass
+            time.sleep(0.5)
 
     def _build_queue(self):
         """从当前页面侧边栏构建待播队列href列表"""
