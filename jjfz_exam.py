@@ -22,14 +22,55 @@ KEY_FILE = os.path.join(SCRIPT_DIR, "key.txt")
 if os.path.exists(KEY_FILE):
     with open(KEY_FILE, "r") as f:
         DEEPSEEK_KEY = f.read().strip()
+    if not DEEPSEEK_KEY:
+        print("\n[错误] key.txt 内容为空！")
+        print(f"请在 {KEY_FILE} 中写入你的 DeepSeek API Key")
+        print("获取: https://platform.deepseek.com/api_keys")
+        sys.exit(1)
 else:
     print("\n[错误] 未找到 key.txt!")
     print(f"请在 {SCRIPT_DIR} 下创建 key.txt，写入你的 DeepSeek API Key")
+    print("获取: https://platform.deepseek.com/api_keys")
     print("示例: echo sk-xxxxxxxxxxxxxxxxxxxxxxxx > key.txt")
     sys.exit(1)
 
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 MODEL = "deepseek-chat"
+
+# 验证Key有效性(发送一次最小请求)
+print("验证 API Key...", end=" ", flush=True)
+try:
+    resp = requests.post(
+        DEEPSEEK_URL,
+        json={
+            "model": MODEL,
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 1
+        },
+        headers={"Authorization": f"Bearer {DEEPSEEK_KEY}", "Content-Type": "application/json"},
+        timeout=10
+    )
+    if resp.status_code == 200:
+        print("✓ 有效")
+    elif resp.status_code == 401:
+        print("\n[错误] API Key 无效(401 Unauthorized)!")
+        print("请检查 key.txt 中的 Key 是否正确")
+        print("获取新 Key: https://platform.deepseek.com/api_keys")
+        sys.exit(1)
+    elif resp.status_code == 402:
+        print("\n[错误] 账户余额不足(402 Payment Required)!")
+        print("请充值: https://platform.deepseek.com/top_up")
+        sys.exit(1)
+    else:
+        print(f"\n[警告] API 返回状态码 {resp.status_code}: {resp.text[:200]}")
+        print("将尝试继续,如失败请检查 Key 和网络")
+except requests.exceptions.Timeout:
+    print("\n[错误] API 请求超时,请检查网络连接")
+    sys.exit(1)
+except Exception as e:
+    print(f"\n[错误] 无法连接 DeepSeek API: {e}")
+    print("请检查网络连接")
+    sys.exit(1)
 
 SYSTEM_PROMPT = """你是党史考试助手,会根据题目和全部选项选出所有正确答案。
 严格按以下格式回复,不要解释,不要多余文字:
