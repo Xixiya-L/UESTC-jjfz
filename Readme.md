@@ -98,6 +98,32 @@ python jjfz_fast.py
 - 跳过已完成的课程
 - 逐个处理未完成课程 → 进入精品课程页 → 点击"必修" → 按侧边栏队列逐个快进
 
+### 自动刷题（需 API Key）
+
+刷题脚本使用 DeepSeek API（AI 大模型）实时作答选择题和判断题，自动刷到 85 分以上。
+
+**配置 API Key：**
+
+在项目目录下创建 `key.txt`，写入你的 DeepSeek API Key（一行即可）：
+
+```powershell
+echo sk-xxxxxxxxxxxxxxxxxxxxxxxx > key.txt
+```
+
+> `key.txt` 已加入 `.gitignore`，不会被提交到 Git。Key 获取：注册 [DeepSeek 开放平台](https://platform.deepseek.com/)，充值几块钱即可。
+
+**运行：**
+
+```powershell
+python jjfz_exam.py
+```
+
+脚本会自动：
+- 扫描主页每门课的 `最高成绩`
+- 跳过 ≥85 分或视频未完成的课程
+- 逐个进入自测 → AI 作答 20 题 → 交卷 → 若 < 85 分自动重做（最多 3 次）
+- 每题调用一次 DeepSeek API（约 ¥0.001/题）
+
 ---
 
 ## 模式对比
@@ -262,8 +288,10 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"
 
 | 文件 | 说明 |
 |---|---|
-| `jjfz_extreme.py` 🔥 | 超激进版 — 2 秒跳到末尾，每视频约 8 秒 |
-| `jjfz_fast.py` ⚡ | 快速版 — 渐进跳跃，30min 视频约 2-3min |
+| `jjfz_extreme.py` 🔥 | 超激进刷课 — 2 秒跳到末尾，每视频约 8 秒 |
+| `jjfz_fast.py` ⚡ | 渐进刷课 — 渐进跳跃，30min 视频约 2-3min |
+| `jjfz_exam.py` 🤖 | AI 自动刷题 — DeepSeek 作答，自动刷至 85 分+ |
 | `fzdx.py` | 发展对象版（旧版，可能不兼容） |
 | `chromedriver.exe` | Chrome 浏览器驱动 v148 |
+| `key.txt` | DeepSeek API Key（需自行创建，已 gitignore） |
 | `save_page.py` | 诊断工具 — 保存当前页面 HTML 和关键元素 |
