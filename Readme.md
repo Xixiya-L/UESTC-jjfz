@@ -11,8 +11,9 @@
 
 | 功能 | 脚本 | 说明 |
 |---|---|---|
-| 🎬 自动刷课 | `jjfz_extreme.py` | 逐个快进视频，每视频约 8 秒 |
-| 🤖 AI 自动刷题 | `jjfz_exam.py` | DeepSeek API 作答选择/判断题，自动交卷刷至 85 分+ |
+| 🚀 一键完成 | `jjfz_all.py` | **推荐** — 自动判断：先刷课 → 再刷题，全自动 |
+| 🎬 仅刷课 | `jjfz_extreme.py` | 逐个快进视频，每视频约 8 秒 |
+| 🤖 仅刷题 | `jjfz_exam.py` | DeepSeek API 作答选择/判断题，自动交卷刷至 85 分+ |
 
 ---
 
@@ -92,28 +93,27 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"
 cd "你存放项目的路径"
 ```
 
-**刷课（快进视频）：**
+**🚀 一键完成（推荐）：**
 
 ```powershell
-python jjfz_extreme.py
+python jjfz_all.py
 ```
 
 脚本自动：
-- 解析每门课「必读课件 / 已完成必读课件」计数
-- 跳过已完成的课程
-- 逐个处理未完成课程 → 精品课程页 → 必修 Tab → 侧边栏队列快进
+- 扫描主页所有课程状态
+- 视频未完成的 → 自动快进刷课
+- 视频已完成但成绩 <85 → 自动 AI 刷题
+- 按顺序逐个课程处理，直到全部完成
 
-**刷题（AI 作答）：**
+**单独运行：**
 
 ```powershell
+# 只刷课（快进视频）
+python jjfz_extreme.py
+
+# 只刷题（AI 作答，需 key.txt）
 python jjfz_exam.py
 ```
-
-脚本自动：
-- 扫描主页每门课的「最高成绩」
-- 跳过 ≥85 分或视频未完成的课程
-- 逐个进入自测 → AI 作答 20 题 → 交卷
-- 若 < 85 分自动重做（最多 3 次）
 
 ---
 
@@ -269,8 +269,9 @@ chrome.exe --remote-debugging-port=9222 --user-data-dir="D:/selenium_test"
 
 | 文件 | 说明 |
 |---|---|
-| `jjfz_extreme.py` 🔥 | 超激进刷课 — 2 秒跳到末尾，每视频约 8 秒 |
-| `jjfz_exam.py` 🤖 | AI 刷题 — DeepSeek 作答，自动刷至 85 分+ |
+| `jjfz_all.py` 🚀 | **一键完成** — 先刷课后刷题，全自动 |
+| `jjfz_extreme.py` 🔥 | 仅刷课 — 2 秒跳到末尾，每视频约 8 秒 |
+| `jjfz_exam.py` 🤖 | 仅刷题 — DeepSeek 作答，自动刷至 85 分+ |
 | `fzdx.py` | 发展对象版（未更新，不兼容新版网站） |
 | `chromedriver.exe` | Chrome 浏览器驱动 v148 |
 | `key.txt` | DeepSeek API Key（需自行创建，已 gitignore） |
