@@ -26,7 +26,13 @@ class Main:
         self.option = Options()
         self.option.add_experimental_option("debuggerAddress", "127.0.0.1:9222")
         driver_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'chromedriver.exe')
-        self.wd = webdriver.Chrome(service=Service(driver_path), options=self.option)
+        try:
+            self.wd = webdriver.Chrome(service=Service(driver_path), options=self.option)
+        except Exception:
+            print("\n错误: 无法连接到Chrome调试端口！")
+            print("请先运行: chrome.exe --remote-debugging-port=9222 --user-data-dir=\"D:/selenium_test\"")
+            print("然后在浏览器中登录网站并进入课程页面,再运行本脚本。")
+            raise
         self.wd.implicitly_wait(5)
 
     # ====== 弹窗 ======
