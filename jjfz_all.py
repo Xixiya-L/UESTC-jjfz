@@ -275,12 +275,26 @@ def read_question():
     wd.implicitly_wait(0)
     try: q = re.sub(r'^\d+\.\s*','',wd.find_element(By.CSS_SELECTOR,'.exam_h2').text.strip())
     except Exception: q = ""
-    # 填空检测
+    # 填空(重试防止AJAX未加载)
+    for _ in range(3):
+        try:
+            inp = wd.find_element(By.CSS_SELECTOR,'.summary_question')
+            qid = inp.get_attribute('qid') or ''
+            wd.implicitly_wait(3)
+            log(f"  题型: 填空题")
+            return q, {'__blank_qid':qid,'__blank':inp}, [], False
+        except Exception: time.sleep(0.3)
     try:
-        inp = wd.find_element(By.CSS_SELECTOR,'.summary_question')
-        qid = inp.get_attribute('qid') or ''
-        wd.implicitly_wait(3)
-        return q, {'__blank_qid':qid,'__blank':inp}, [], False
+        if '填空' in wd.find_element(By.CSS_SELECTOR,'.e_cont_title').text:
+            time.sleep(0.5)
+            for _ in range(3):
+                try:
+                    inp = wd.find_element(By.CSS_SELECTOR,'.summary_question')
+                    qid = inp.get_attribute('qid') or ''
+                    wd.implicitly_wait(3)
+                    log(f"  题型: 填空题(重检)")
+                    return q, {'__blank_qid':qid,'__blank':inp}, [], False
+                except Exception: time.sleep(0.5)
     except Exception: pass
     is_multi = any(ip.get_attribute('type')=='checkbox' for ip in
         wd.find_elements(By.CSS_SELECTOR,'.answer_list_box input, .answer_list input'))
@@ -344,14 +358,14 @@ def get_current_qnum():
 def click_next():
     """点下一题,返回True=成功移动, False=已到末尾"""
     b = get_current_qnum()
-    time.sleep(0.3)
+    time.sleep(0.5)
     try:
         btn = wd.find_element(By.CSS_SELECTOR,'#next_question')
-        if btn.is_displayed(): btn.click(); time.sleep(0.8)
+        if btn.is_displayed(): btn.click(); time.sleep(1.2)
     except Exception:
         try:
             lis = wd.find_elements(By.CSS_SELECTOR,'.exam_ul li')
-            if b < len(lis): lis[b].click(); time.sleep(0.8)
+            if b < len(lis): lis[b].click(); time.sleep(1.2)
         except Exception: pass
     return get_current_qnum() != b
 

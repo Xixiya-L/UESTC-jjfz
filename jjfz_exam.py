@@ -211,13 +211,29 @@ class ExamBot:
             q = re.sub(r'^\d+\.\s*', '', q)
         except Exception:
             q = ""
-        # 检测填空题
+        # 检测填空题(重试3次,防止AJAX还没加载完)
+        for _ in range(3):
+            try:
+                blank_input = self.wd.find_element(By.CSS_SELECTOR, '.summary_question')
+                qid = blank_input.get_attribute('qid') or ''
+                self.wd.implicitly_wait(3)
+                self.log(f"  题型: 填空题")
+                return q, {'__blank_qid': qid, '__blank_input': blank_input}, [], False
+            except Exception:
+                time.sleep(0.3)
+        # 检查是否题目区域有"填空题"标题
         try:
-            blank_input = self.wd.find_element(By.CSS_SELECTOR, '.summary_question')
-            qid = blank_input.get_attribute('qid') or ''
-            self.wd.implicitly_wait(3)
-            self.log(f"  题型: 填空题")
-            return q, {'__blank_qid': qid, '__blank_input': blank_input}, [], False
+            if '填空' in self.wd.find_element(By.CSS_SELECTOR, '.e_cont_title').text:
+                time.sleep(0.5)
+                for _ in range(3):
+                    try:
+                        blank_input = self.wd.find_element(By.CSS_SELECTOR, '.summary_question')
+                        qid = blank_input.get_attribute('qid') or ''
+                        self.wd.implicitly_wait(3)
+                        self.log(f"  题型: 填空题(重检)")
+                        return q, {'__blank_qid': qid, '__blank_input': blank_input}, [], False
+                    except Exception:
+                        time.sleep(0.5)
         except Exception:
             pass
 
@@ -343,20 +359,18 @@ class ExamBot:
     def _click_next(self):
         """点击下一题,返回是否成功(题号变化了)"""
         before = self._get_current_qnum()
-        time.sleep(0.3)
-        # 方法1: 下一题按钮
+        time.sleep(0.5)
         try:
             btn = self.wd.find_element(By.CSS_SELECTOR, '#next_question')
             if btn.is_displayed():
                 btn.click()
-                time.sleep(0.8)
+                time.sleep(1.2)  # 等AJAX加载完成
         except Exception:
-            # 方法2: 侧边栏
             try:
                 lis = self.wd.find_elements(By.CSS_SELECTOR, '.exam_ul li')
                 if before < len(lis):
                     lis[before].click()
-                    time.sleep(0.8)
+                    time.sleep(1.2)
             except Exception:
                 pass
         after = self._get_current_qnum()
