@@ -34,6 +34,7 @@ class Main:
             print("然后在浏览器中登录网站并进入课程页面,再运行本脚本。")
             raise
         self.wd.implicitly_wait(5)
+        self._completed_sidebar_hrefs = set()
 
     # ====== 弹窗处理 ======
     def click_if_exists(self, selector, label=""):
@@ -50,7 +51,8 @@ class Main:
         return False
 
     def handle_all_popups(self):
-        """处理播放中的弹窗(不处理'我知道了',因为点击它会触发reload)"""
+        """播放中的弹窗: 允许所有按钮(首次提示'我知道了',5分钟暂停'继续')"""
+        self.click_if_exists('a.public_submit')
         self.click_if_exists('a.public_cancel')
 
     def dismiss_overlay(self):
@@ -75,7 +77,8 @@ class Main:
 
     # ====== 视频播放页核心 ======
     def _click_play_button(self):
-        """点击中央播放三角键(pyly overlay button)"""
+        """先关首次弹窗,再点播放三角键"""
+        self.click_if_exists('a.public_submit', '首次提示弹窗')
         for sel in ['button.plyr__control--overlaid',
                      'button[data-plyr="play"]',
                      '.plyr__control--overlaid']:
@@ -130,6 +133,9 @@ class Main:
 
         while True:
             try:
+                # 处理弹窗(首次提示、5分钟暂停继续)
+                self.handle_all_popups()
+
                 # JS ended检测(主要判断)
                 if self.wd.execute_script("return window.__videoDone;"):
                     print("\n  [ended事件] 播放完成")
@@ -153,7 +159,7 @@ class Main:
                 except Exception:
                     pass
 
-                # 暂停恢复(只点播放,不关弹窗)
+                # 暂停恢复
                 if stall_count > 10:
                     try:
                         btn = self.wd.find_element(By.CSS_SELECTOR, 'button[aria-label="Play"]')
@@ -170,14 +176,17 @@ class Main:
                 time.sleep(1)
 
     def _get_next_sidebar_video(self):
-        """从侧边栏找到下一个未完成的视频(link不含color:red)"""
+        """侧边栏: 找下一个未完成视频(检查color:red+本地已记录)"""
         items = self.wd.find_elements(By.CSS_SELECTOR, '.video_lists ul li')
         for i, item in enumerate(items):
             try:
                 link = item.find_element(By.CSS_SELECTOR, 'a')
+                href = link.get_attribute('href') or ''
                 style = link.get_attribute('style') or ''
-                if 'color:red' not in style and 'color: red' not in style:
-                    return i, item, link
+                color_red = 'color:red' in style or 'color: red' in style
+                if color_red or href in self._completed_sidebar_hrefs:
+                    continue
+                return i, item, link
             except Exception:
                 pass
         return -1, None, None
@@ -188,10 +197,19 @@ class Main:
         total = len(items)
         print(f"  侧边栏共{total}个视频")
 
-        # 统计已完成数量
-        done = sum(1 for item in items
-                   if 'color:red' in (item.find_element(By.CSS_SELECTOR, 'a').get_attribute('style') or ''))
-        print(f"  已完成: {done}/{total}")
+        # 预填充本地记录: 把页面已标记color:red的加入集合
+        for item in items:
+            try:
+                link = item.find_element(By.CSS_SELECTOR, 'a')
+                href = link.get_attribute('href') or ''
+                style = link.get_attribute('style') or ''
+                if 'color:red' in style or 'color: red' in style:
+                    self._completed_sidebar_hrefs.add(href)
+            except Exception:
+                pass
+
+        done_init = len(self._completed_sidebar_hrefs)
+        print(f"  已完成: {done_init}/{total}")
 
         while True:
             idx, item, link = self._get_next_sidebar_video()
@@ -200,10 +218,14 @@ class Main:
                 break
 
             title = link.text.strip()
+            href = link.get_attribute('href') or ''
             dur = item.find_element(By.CSS_SELECTOR, 'span').text.strip() if item.find_elements(By.CSS_SELECTOR, 'span') else ''
             print(f"\n  [{idx+1}/{total}] {title} ({dur})")
 
-            # 滚动侧边栏到链接位置,再用JS点击(防止滚动后不可点击)
+            # 优先记录已处理,防止播放失败时重复
+            self._completed_sidebar_hrefs.add(href)
+
+            # 滚动到链接位置,JS点击
             self.wd.execute_script("""
                 var el = arguments[0];
                 el.scrollIntoView({block: 'center'});
@@ -212,16 +234,9 @@ class Main:
             self.wd.execute_script("arguments[0].click();", link)
             time.sleep(2)
 
-            # 注入ended检测+拦截reload
             self._inject_ended_detector()
-
-            # 点中央播放键
             self._click_play_button()
-
-            # 等待视频播完
             self._wait_for_video(title)
-
-            # 清理: 不移除reload拦截,直到全部完成
             time.sleep(1)
 
     # ====== 课程列表页 ======
