@@ -356,18 +356,21 @@ def get_current_qnum():
     except Exception: return 0
 
 def click_next():
-    """点下一题,返回True=成功移动, False=已到末尾"""
+    """点下一题并轮询等待题号变化(最多4s)"""
     b = get_current_qnum()
-    time.sleep(0.5)
     try:
         btn = wd.find_element(By.CSS_SELECTOR,'#next_question')
-        if btn.is_displayed(): btn.click(); time.sleep(1.2)
+        if btn.is_displayed(): btn.click()
     except Exception:
         try:
             lis = wd.find_elements(By.CSS_SELECTOR,'.exam_ul li')
-            if b < len(lis): lis[b].click(); time.sleep(1.2)
+            if b < len(lis): lis[b].click()
         except Exception: pass
-    return get_current_qnum() != b
+    for _ in range(8):
+        time.sleep(0.5)
+        a = get_current_qnum()
+        if a != b: time.sleep(0.5); return True
+    return False
 
 def submit_and_get_score():
     time.sleep(2)
@@ -403,9 +406,20 @@ def brush_exam(name, lesson_id):
         wd.get(exam_url); time.sleep(3); handle_popups()
         if 'exam' not in wd.current_url:
             log("  未进入考试页面,跳过"); return
+        seen = set()
         while True:
             qnum = get_current_qnum()
-            log(f"\n  第{qnum}题")
+            if qnum in seen:
+                log(f"  [跳过] 第{qnum}题已答过")
+                if not click_next(): break; continue
+            seen.add(qnum)
+            log(f"\n  第{qnum}题 (已答{len(seen)-1}题)")
+            # 等渲染
+            for _ in range(6):
+                try:
+                    if len(wd.find_element(By.CSS_SELECTOR,'.exam_h2').text.strip()) > 5: break
+                except Exception: pass
+                time.sleep(0.5)
             q, opts, otexts, multi = read_question()
             if not q:
                 log("  读取失败,跳过")

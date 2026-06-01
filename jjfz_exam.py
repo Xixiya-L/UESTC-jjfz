@@ -314,14 +314,27 @@ class ExamBot:
         self.log(f"\n{'='*40}")
         self.log(f"开始答题(自动检测终点)")
         self.log(f"{'='*40}")
-        answered = 0
+        seen_questions = set()  # 防重复
         while True:
             qnum = self._get_current_qnum()
-            answered += 1
-            self.log(f"\n--- 第{qnum}题 (已答{answered-1}题) ---")
+            if qnum in seen_questions:
+                self.log(f"  [跳过] 第{qnum}题已答过,可能AJAX未完成")
+                if not self._click_next(): break; continue
+            seen_questions.add(qnum)
+            self.log(f"\n--- 第{qnum}题 (已答{len(seen_questions)-1}题) ---")
+
+            # 读题前先确保内容已渲染(最多等3秒)
+            for _ in range(6):
+                try:
+                    if len(self.wd.find_element(By.CSS_SELECTOR, '.exam_h2').text.strip()) > 5:
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+
             q, options, option_texts, is_multi = self._read_question()
             if not q:
-                self.log("  [错误] 题目读取失败,跳过")
+                self.log("  [错误] 题目读取失败,尝试跳题")
                 if not self._click_next(): break; continue
 
             # 填空题
@@ -332,7 +345,7 @@ class ExamBot:
                 if not self._click_next(): break; continue
 
             if not options:
-                self.log("  [错误] 选项读取失败,跳过")
+                self.log("  [错误] 选项读取失败,尝试跳题")
                 if not self._click_next(): break; continue
 
             self.log(f"  题目: {q[:80]}...")
@@ -357,24 +370,29 @@ class ExamBot:
             return 0
 
     def _click_next(self):
-        """点击下一题,返回是否成功(题号变化了)"""
+        """点击下一题,轮询等待题号变化(最多等4s)"""
         before = self._get_current_qnum()
-        time.sleep(0.5)
+        # 点下一题
         try:
             btn = self.wd.find_element(By.CSS_SELECTOR, '#next_question')
             if btn.is_displayed():
                 btn.click()
-                time.sleep(1.2)  # 等AJAX加载完成
         except Exception:
             try:
                 lis = self.wd.find_elements(By.CSS_SELECTOR, '.exam_ul li')
                 if before < len(lis):
                     lis[before].click()
-                    time.sleep(1.2)
             except Exception:
                 pass
-        after = self._get_current_qnum()
-        return after != before
+        # 轮询直到题号变化或超时
+        for _ in range(8):
+            time.sleep(0.5)
+            after = self._get_current_qnum()
+            if after != before:
+                # 等新题目DOM渲染完成
+                time.sleep(0.5)
+                return True
+        return False
 
     def _submit_and_get_score(self):
         time.sleep(2)
